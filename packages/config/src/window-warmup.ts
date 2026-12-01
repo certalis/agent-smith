@@ -1,5 +1,11 @@
-import { TIME_CONSTANTS } from "@agent-smith/core";
 import { isRecord } from "@agent-smith/types";
+import {
+	isTimeZone,
+	LOCAL_TIME,
+	localTimeOfDayMs,
+	wallClock,
+	zonedInstant,
+} from "./zoned-time";
 
 /** When idle pooled seats get their five-hour window started; off unless an operator turns it on. */
 export interface WindowWarmupConfig {
@@ -26,7 +32,6 @@ export const WINDOW_WARMUP_DEFAULTS: WindowWarmupConfig = {
 	model: null,
 };
 
-const LOCAL_TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 const MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/;
 const MAX_TIMES = 24;
 const SATURDAY = 6;
@@ -39,18 +44,6 @@ function isLocalTimes(value: unknown): value is string[] {
 		value.length <= MAX_TIMES &&
 		value.every((time) => typeof time === "string" && LOCAL_TIME.test(time))
 	);
-}
-
-function isTimeZone(value: unknown): value is string {
-	if (typeof value !== "string" || value.length === 0 || value.length > 64) {
-		return false;
-	}
-	try {
-		new Intl.DateTimeFormat("en-US", { timeZone: value });
-		return true;
-	} catch {
-		return false;
-	}
 }
 
 /** One invalid or unknown field drops the whole schedule, so it stays off rather than half-applied. */
@@ -95,60 +88,6 @@ export function windowWarmupFileConfig(
 	};
 }
 
-const wallClockFormats = new Map<string, Intl.DateTimeFormat>();
-
-function wallClockFormat(timeZone: string): Intl.DateTimeFormat {
-	let format = wallClockFormats.get(timeZone);
-	if (!format) {
-		format = new Intl.DateTimeFormat("en-US", {
-			timeZone,
-			hourCycle: "h23",
-			year: "numeric",
-			month: "numeric",
-			day: "numeric",
-			hour: "numeric",
-			minute: "numeric",
-			second: "numeric",
-		});
-		wallClockFormats.set(timeZone, format);
-	}
-	return format;
-}
-
-function wallClock(at: number, timeZone: string) {
-	const parts = wallClockFormat(timeZone).formatToParts(at);
-	const part = (type: Intl.DateTimeFormatPartTypes) =>
-		Number(parts.find((entry) => entry.type === type)?.value);
-	return {
-		year: part("year"),
-		month: part("month"),
-		day: part("day"),
-		hour: part("hour") % 24,
-		minute: part("minute"),
-		second: part("second"),
-	};
-}
-
-function zoneOffsetMs(at: number, timeZone: string): number {
-	const wall = wallClock(at, timeZone);
-	return (
-		Date.UTC(
-			wall.year,
-			wall.month - 1,
-			wall.day,
-			wall.hour,
-			wall.minute,
-			wall.second,
-		) -
-		Math.floor(at / 1_000) * 1_000
-	);
-}
-
-/** The instant the zone's clock shows `wall` (a wall time written as UTC), with that day's own offset. */
-function zonedInstant(wall: number, timeZone: string): number {
-	return wall - zoneOffsetMs(wall - zoneOffsetMs(wall, timeZone), timeZone);
-}
-
 /** The first configured local time strictly after `after`, or null while warm-up is off. */
 export function nextWindowWarmupAt(
 	routing: { enabled: boolean; windowWarmup: WindowWarmupConfig },
@@ -164,13 +103,9 @@ export function nextWindowWarmupAt(
 			continue;
 		}
 		const instants = warmup.times
-			.map((time) => {
-				const [hour = 0, minute = 0] = time.split(":").map(Number);
-				return zonedInstant(
-					day + hour * TIME_CONSTANTS.HOUR + minute * TIME_CONSTANTS.MINUTE,
-					warmup.timeZone,
-				);
-			})
+			.map((time) =>
+				zonedInstant(day + localTimeOfDayMs(time), warmup.timeZone),
+			)
 			.filter((at) => at > after);
 		if (instants.length > 0) return Math.min(...instants);
 	}

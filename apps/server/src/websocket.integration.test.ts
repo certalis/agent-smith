@@ -410,6 +410,7 @@ describe("WebSocket failover characterization", () => {
 			weeklyMaxUsage: 0.9,
 			weeklyMaxUsageByEmail: {},
 			callerWeeklyMaxUsage: {},
+			callerNightPacing: {},
 			admissionCap: 1,
 			admissionQueueLimit: 0,
 			admissionWaitMs: 0,

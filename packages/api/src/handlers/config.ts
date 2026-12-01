@@ -20,6 +20,7 @@ function publicProviderPool(config: Config, name: string) {
 	const {
 		weeklyMaxUsageByEmail: _weekly,
 		callerWeeklyMaxUsage: _caller,
+		callerNightPacing: _nightPacing,
 		...pool
 	} = config.getTeamRouting(name);
 	return pool;

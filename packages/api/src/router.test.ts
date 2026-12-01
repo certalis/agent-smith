@@ -1764,6 +1764,7 @@ it("updates separate provider pool and routing endpoints without exposing privat
 					members: ["seat"],
 					weekly_max_usage_by_email: { "owner@example.test": 0.8 },
 					caller_weekly_max_usage: { box: 0.7 },
+					caller_night_pacing: { box: { time_zone: "Asia/Tokyo" } },
 				},
 			},
 		},
@@ -1782,6 +1783,7 @@ it("updates separate provider pool and routing endpoints without exposing privat
 	const poolText = await pool.text();
 	expect(poolText).not.toContain("owner@example.test");
 	expect(poolText).not.toContain("box");
+	expect(poolText).not.toContain("Asia/Tokyo");
 	const poolUpdate = await apiRequest(
 		router,
 		"POST",
@@ -1792,6 +1794,7 @@ it("updates separate provider pool and routing endpoints without exposing privat
 	expect(config.getTeamRouting("claude-code")).toMatchObject({
 		weeklyMaxUsageByEmail: { "owner@example.test": 0.8 },
 		callerWeeklyMaxUsage: { box: 0.7 },
+		callerNightPacing: { box: { timeZone: "Asia/Tokyo" } },
 	});
 	const routing = await apiRequest(router, "GET", "/api/config/routing");
 	expect(routing.status).toBe(200);

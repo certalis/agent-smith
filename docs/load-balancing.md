@@ -86,6 +86,42 @@ once-per-minute revalidation path. If every pooled seat is spent for that
 caller, a request normally receives a 429 with the nearest reset; setting
 `routing.hold_seconds` lets a request wait only for a reset within that bounded period.
 
+### Night pacing
+
+`caller_night_pacing` paces one named device's use of the seats at night
+([options](configuration.md#night-pacing)). By day nothing changes. At night,
+the device's `caller_weekly_max_usage` gives way to each seat's night target:
+
+- The seat's weekly window is the seven days before its reset. Its expected
+  use is the share of that window's working time already elapsed, and its
+  night target is that share less `margin_working_days` of working time.
+  With Monday-to-Friday 07:00–21:00 days and a one-day margin, a window that
+  started Monday 07:00 allows 40% on Wednesday night and 80% over the weekend,
+  and nothing on Monday night.
+- The device may start a request on the seat while its weekly use is below
+  that target, never below zero and never above the pool's weekly ceiling.
+  Every other cap, the 5-hour `max_usage` included, still applies.
+- In the last five hours of the night, the device starts only on a seat whose
+  5-hour window is already running and resets by morning, so no window it
+  opens is still running when people start.
+- A weekly window whose reset passed without a fresh reading is taken to have
+  rolled on by whole weeks, unused. A seat without a weekly reading has no
+  night target.
+
+A held seat counts as blocked until the night ends: the device's pool status
+reports that as `retryAtMs`, and the device moves to its ordered fallback
+providers when it has them. Weekends and public holidays are not special:
+the night runs every day, and a holiday counts as a working day.
+
+The device's pool status also reports `nightBudget`, what it may still spend
+tonight in cost-equivalent USD
+([caller pool capacity](api-http.md#caller-pool-capacity)): for each pooled
+seat, the points left under the night target priced at that seat's own
+recorded cost per weekly point in the current window. API-key credit is not
+counted yet. A seat with under five points of recorded use is priced at
+the median of the other seats. Use made outside this proxy raises a seat's
+weekly use but not its recorded cost, so the estimate errs low.
+
 `routing.callers.<device>.allow_fallbacks` is a separate private policy for a
 named unattended device. When `true`, it starts at the current provider and may
 continue only to later providers in the configured order after a block; it never

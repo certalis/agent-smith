@@ -33,6 +33,7 @@ export function isProviderBlockCategory(
 export type {
 	Availability,
 	EdgeRequest,
+	ProviderNightBudget,
 	ProviderStatus,
 	RoutedProvider,
 	RouteRequest,

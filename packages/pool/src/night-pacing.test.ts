@@ -1,0 +1,266 @@
+import { afterEach, describe, expect, it, setSystemTime } from "bun:test";
+import {
+	NIGHT_PACING_DEFAULTS,
+	POOL_DEFAULTS,
+	type ProviderPoolSettings,
+	runtimeForProvider,
+} from "@agent-smith/config";
+import type { Provider } from "@agent-smith/providers";
+import type { Account } from "@agent-smith/types";
+import { getProviderCallerStatus } from "./handlers/account-selector";
+import { nightPacingBlock, seatsNightCostEq } from "./night-pacing";
+
+afterEach(() => setSystemTime());
+
+const at = (iso: string) => Date.parse(iso);
+const windowStart = at("2026-11-30T06:00:00Z");
+const mondayReset = at("2026-12-07T06:00:00Z");
+const wednesdayNoon = at("2026-12-02T11:00:00Z");
+const wednesdayNight = at("2026-12-02T22:00:00Z");
+const thursdayMorning = at("2026-12-03T06:00:00Z");
+const saturdayNoon = at("2026-12-05T11:00:00Z");
+const saturdayNight = at("2026-12-05T22:00:00Z");
+
+const provider = {
+	name: "claude-code",
+	quotaBucketsFor: () => undefined,
+	isWeeklyBucket: (bucket: string) => bucket === "unified7d",
+	isFiveHourBucket: (bucket: string) => bucket === "unified5h",
+} as unknown as Provider;
+
+const pool: ProviderPoolSettings = {
+	...POOL_DEFAULTS,
+	enabled: true,
+	allowlistedAccountUuids: ["a", "b", "c", "d"],
+	callerWeeklyMaxUsage: { box: 0.5 },
+	callerNightPacing: { box: NIGHT_PACING_DEFAULTS },
+};
+
+function account(name: string, overrides: Partial<Account> = {}): Account {
+	return {
+		id: name,
+		name,
+		provider: "claude-code",
+		auth_method: "oauth",
+		account_uuid: name,
+		base_url: null,
+		api_key: null,
+		refresh_token: null,
+		access_token: null,
+		expires_at: null,
+		request_count: 0,
+		total_requests: 0,
+		last_used: null,
+		created_at: 0,
+		rate_limited_until: null,
+		session_start: null,
+		session_request_count: 0,
+		weight: 1,
+		paused: false,
+		rate_limit_reset: null,
+		rate_limit_status: null,
+		rate_limit_remaining: null,
+		...overrides,
+	};
+}
+
+const window = (resetAt: number, utilization: number) => ({
+	resetAt,
+	seenAt: 0,
+	status: "allowed" as const,
+	utilization,
+});
+
+function seat(
+	name: string,
+	weekly: number,
+	fiveHourResetAt?: number,
+	weeklyResetAt = mondayReset,
+): Account {
+	return account(name, {
+		quota_state: {
+			windows: {
+				unified7d: window(weeklyResetAt, weekly),
+				...(fiveHourResetAt !== undefined && {
+					unified5h: window(fiveHourResetAt, 0.1),
+				}),
+			},
+		},
+	});
+}
+
+const block = (
+	account: Account,
+	now: number,
+	callerId = "box",
+	settings = pool,
+) => nightPacingBlock(provider, account, undefined, settings, now, callerId);
+
+describe("nightPacingBlock", () => {
+	it("holds a seat at its night target until the night ends", () => {
+		expect(block(seat("a", 0.35), wednesdayNight)).toBeNull();
+		expect(block(seat("a", 0.4), wednesdayNight)).toEqual({
+			category: "weekly-limit",
+			retryAt: thursdayMorning,
+		});
+	});
+
+	it("leaves days, other callers and unpooled accounts to the usual caps", () => {
+		expect(block(seat("a", 0.45), wednesdayNoon)).toBeNull();
+		expect(block(seat("a", 0.45), wednesdayNight, "laptop")).toBeNull();
+		expect(block(seat("z", 0.45), wednesdayNight)).toBeNull();
+		expect(
+			block(seat("a", 0.45), wednesdayNight, "box", {
+				...pool,
+				enabled: false,
+			}),
+		).toBeNull();
+	});
+
+	it("rolls a weekly window whose reset passed unread on by whole weeks", () => {
+		const lastWeek = seat("a", 0.99, undefined, windowStart);
+		expect(block(lastWeek, wednesdayNight)).toBeNull();
+		const startedTonight = seat("a", 0, undefined, at("2026-12-09T20:00:00Z"));
+		expect(block(startedTonight, wednesdayNight)).toEqual({
+			category: "weekly-limit",
+			retryAt: thursdayMorning,
+		});
+	});
+
+	it("from five hours before morning starts only windows that reset by then", () => {
+		const late = at("2026-12-03T01:30:00Z");
+		expect(block(seat("a", 0.1, at("2026-12-03T04:00:00Z")), late)).toBeNull();
+		const morningWindow = {
+			category: "five-hour-limit" as const,
+			retryAt: thursdayMorning,
+		};
+		expect(block(seat("a", 0.1, at("2026-12-03T06:30:00Z")), late)).toEqual(
+			morningWindow,
+		);
+		expect(block(seat("a", 0.1), late)).toEqual(morningWindow);
+		expect(block(seat("a", 0.1, at("2026-12-03T00:30:00Z")), late)).toEqual(
+			morningWindow,
+		);
+		expect(block(seat("a", 0.1), at("2026-12-03T00:59:00Z"))).toBeNull();
+	});
+});
+
+describe("seatsNightCostEq", () => {
+	const costs: Record<string, number> = { a: 60, b: 30, c: 999, d: 45 };
+	const sinceSeen: number[] = [];
+	const costSince = (accountId: string, since: number) => {
+		sinceSeen.push(since);
+		return costs[accountId] ?? 0;
+	};
+
+	it("prices each seat's headroom at its own cost per weekly point", () => {
+		sinceSeen.length = 0;
+		const seats = [
+			seat("a", 0.3),
+			seat("b", 0.6),
+			seat("c", 0.02),
+			seat("d", 0.9),
+		];
+		expect(
+			seatsNightCostEq(
+				provider,
+				seats,
+				undefined,
+				NIGHT_PACING_DEFAULTS,
+				saturdayNight,
+				costSince,
+			),
+		).toBeCloseTo(50 * 2 + 20 * 0.5 + 78 * 0.5 + 0, 10);
+		expect(new Set(sinceSeen)).toEqual(new Set([windowStart]));
+	});
+
+	it("counts nothing without a seat that has its own rate", () => {
+		expect(
+			seatsNightCostEq(
+				provider,
+				[seat("c", 0.02)],
+				undefined,
+				NIGHT_PACING_DEFAULTS,
+				saturdayNight,
+				costSince,
+			),
+		).toBe(0);
+	});
+
+	it("leaves out a seat whose next five-hour window would run into the morning", () => {
+		const sundayLate = at("2026-12-06T01:30:00Z");
+		expect(
+			seatsNightCostEq(
+				provider,
+				[seat("a", 0.3), seat("b", 0.6, at("2026-12-06T04:00:00Z"))],
+				undefined,
+				NIGHT_PACING_DEFAULTS,
+				sundayLate,
+				costSince,
+			),
+		).toBeCloseTo(20 * 0.5, 10);
+	});
+});
+
+describe("getProviderCallerStatus for a paced caller", () => {
+	const key = account("key", {
+		auth_method: "api_key",
+		account_uuid: null,
+	});
+
+	function statusAt(now: number, accounts: Account[], callerId = "box") {
+		setSystemTime(new Date(now));
+		const ctx = {
+			runtime: runtimeForProvider(
+				{
+					quotaThreshold: 0.98,
+					providerPools: { "claude-code": pool },
+				} as unknown as Parameters<typeof runtimeForProvider>[0],
+				"claude-code",
+			),
+			dbOps: {
+				getAccountsByProvider: () => accounts,
+				getEnrollmentContact: () => undefined,
+				getAccountCostSince: () => 60,
+			},
+			providerRegistry: { getProvider: () => provider },
+		} as unknown as Parameters<typeof getProviderCallerStatus>[3];
+		return getProviderCallerStatus(
+			"claude-code",
+			undefined,
+			callerId,
+			ctx,
+			true,
+		);
+	}
+
+	it("lets the night target replace the caller's day ceiling", () => {
+		const aboveDayCeiling = [seat("a", 0.6)];
+		expect(statusAt(saturdayNight, aboveDayCeiling).servableSeats).toBe(1);
+		expect(statusAt(saturdayNoon, aboveDayCeiling)).toMatchObject({
+			servableSeats: 0,
+			retryAt: mondayReset,
+		});
+	});
+
+	it("retries a seat held for the night when the night ends", () => {
+		expect(statusAt(wednesdayNight, [seat("a", 0.45)])).toMatchObject({
+			servableSeats: 0,
+			retryAt: thursdayMorning,
+		});
+	});
+
+	it("prices the pooled seats' night headroom, never an API key", () => {
+		expect(statusAt(saturdayNight, [seat("a", 0.3), key]).nightBudget).toEqual({
+			night: true,
+			seatsCostEq: expect.closeTo(50 * 2, 6),
+		});
+		expect(statusAt(saturdayNoon, [seat("a", 0.3)]).nightBudget).toEqual({
+			night: false,
+			seatsCostEq: expect.closeTo(50 * 2, 6),
+		});
+		expect(
+			statusAt(saturdayNight, [seat("a", 0.3), key], "laptop"),
+		).not.toHaveProperty("nightBudget");
+	});
+});

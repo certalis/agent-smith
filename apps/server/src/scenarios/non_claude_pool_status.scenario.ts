@@ -65,6 +65,7 @@ export default defineScenario({
 				retryAtMs: null,
 				holdSeconds: 0,
 				admissionWaitMs: 7000,
+				nightBudget: null,
 			}),
 		},
 		{ id: "seat-serves", type: "client", request: "serve", status: 200 },

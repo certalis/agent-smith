@@ -1,4 +1,9 @@
-import type { ProviderCapacityBlock } from "@agent-smith/capacity";
+import type {
+	ProviderCapacityBlock,
+	ProviderNightBudget,
+	ProviderStatus,
+} from "@agent-smith/capacity";
+import { nightEndAt } from "@agent-smith/config";
 import type { Provider } from "@agent-smith/providers";
 import {
 	type Account,
@@ -8,6 +13,12 @@ import {
 	quotaThresholdFor,
 	type RequestMeta,
 } from "@agent-smith/types";
+import {
+	callerNightPacing,
+	nightPacingBlock,
+	pacedNight,
+	seatsNightCostEq,
+} from "../night-pacing";
 import type { PoolContext, ResolvedPoolContext } from "../pool-context";
 import { isAllowlisted, type TeamRoutingRequest } from "../seat-router";
 import { soonestWeeklyReset } from "../seat-usage";
@@ -71,6 +82,7 @@ function pooledMaxUsage(
 	account: Account,
 	bucket: string,
 	ctx: SeatPolicyContext,
+	now: number,
 	callerId?: string,
 ): PoolUsageCap | undefined {
 	const teamRouting = ctx.runtime.pool;
@@ -87,7 +99,9 @@ function pooledMaxUsage(
 		? teamRouting.weeklyMaxUsageByEmail[email]
 		: undefined;
 	const callerOverride =
-		callerId && Object.hasOwn(teamRouting.callerWeeklyMaxUsage, callerId)
+		callerId &&
+		Object.hasOwn(teamRouting.callerWeeklyMaxUsage, callerId) &&
+		!pacedNight(teamRouting, account, now, callerId)
 			? teamRouting.callerWeeklyMaxUsage[callerId]
 			: undefined;
 	return {
@@ -108,10 +122,9 @@ function isQuotaEligible(
 	ctx: SeatPolicyContext,
 	callerId?: string,
 ): boolean {
-	const quota = account.quota_state;
-	if (!quota) return true;
-
-	for (const [name, window] of Object.entries(quota.windows)) {
+	for (const [name, window] of Object.entries(
+		account.quota_state?.windows ?? {},
+	)) {
 		if (
 			isQuotaBlocking(
 				provider,
@@ -121,14 +134,23 @@ function isQuotaEligible(
 				fleetThreshold,
 				now,
 				model,
-				pooledMaxUsage(provider, account, name, ctx, callerId),
+				pooledMaxUsage(provider, account, name, ctx, now, callerId),
 			)
 		) {
 			return false;
 		}
 	}
 
-	return true;
+	return (
+		nightPacingBlock(
+			provider,
+			account,
+			model,
+			ctx.runtime.pool,
+			now,
+			callerId,
+		) === null
+	);
 }
 
 /**
@@ -231,6 +253,14 @@ function blockingResets(
 	now: number,
 	callerId?: string,
 ): number[] {
+	const nightEnd = nightPacingBlock(
+		provider,
+		account,
+		model,
+		ctx.runtime.pool,
+		now,
+		callerId,
+	)?.retryAt;
 	return Object.entries(account.quota_state?.windows ?? {})
 		.filter(
 			([bucket, window]) =>
@@ -244,10 +274,11 @@ function blockingResets(
 					ctx.runtime.quotaThreshold,
 					now,
 					model,
-					pooledMaxUsage(provider, account, bucket, ctx, callerId),
+					pooledMaxUsage(provider, account, bucket, ctx, now, callerId),
 				),
 		)
-		.map(([, window]) => window.resetAt as number);
+		.map(([, window]) => window.resetAt as number)
+		.concat(nightEnd === undefined ? [] : [nightEnd]);
 }
 
 function quotaBlockForAccount(
@@ -258,6 +289,14 @@ function quotaBlockForAccount(
 	now: number,
 	callerId?: string,
 ): ProviderCapacityBlock | null {
+	const night = nightPacingBlock(
+		provider,
+		account,
+		model,
+		ctx.runtime.pool,
+		now,
+		callerId,
+	);
 	const blocking = Object.entries(account.quota_state?.windows ?? {}).filter(
 		([bucket, window]) =>
 			isQuotaBlocking(
@@ -268,10 +307,10 @@ function quotaBlockForAccount(
 				ctx.runtime.quotaThreshold,
 				now,
 				model,
-				pooledMaxUsage(provider, account, bucket, ctx, callerId),
+				pooledMaxUsage(provider, account, bucket, ctx, now, callerId),
 			),
 	);
-	if (blocking.length === 0) return null;
+	if (blocking.length === 0) return night;
 	const [bucket, window] = [...blocking].sort(([, left], [, right]) => {
 		const leftReset = left.resetAt ?? Number.POSITIVE_INFINITY;
 		const rightReset = right.resetAt ?? Number.POSITIVE_INFINITY;
@@ -282,8 +321,9 @@ function quotaBlockForAccount(
 		: provider.isWeeklyBucket(bucket)
 			? "weekly-limit"
 			: "unknown";
-	return window.resetAt === null
-		? { category }
+	if (window.resetAt === null) return { category };
+	return night?.retryAt !== undefined && night.retryAt > window.resetAt
+		? night
 		: { category, retryAt: window.resetAt };
 }
 
@@ -378,7 +418,7 @@ export function getPoolStatus(
 	provider: AccountProvider,
 	model: string | undefined,
 	ctx: PoolStatusContext,
-): import("@agent-smith/capacity").ProviderStatus {
+): ProviderStatus {
 	const providerStrategy = ctx.providerRegistry.getProvider(provider);
 	if (!providerStrategy) throw new Error(`Unknown provider '${provider}'`);
 	const config = ctx.runtime.pool;
@@ -412,7 +452,7 @@ export function getProviderCallerStatus(
 	callerId: string,
 	ctx: PoolStatusContext,
 	apiKeyAccounts: boolean,
-): import("@agent-smith/capacity").ProviderStatus {
+): ProviderStatus {
 	const strategy = ctx.providerRegistry.getProvider(provider);
 	if (!strategy) throw new Error(`Unknown provider '${provider}'`);
 	const config = ctx.runtime.pool;
@@ -429,6 +469,14 @@ export function getProviderCallerStatus(
 	const servableSeats = accounts.filter((account) =>
 		isServableNow(strategy, account, model, ctx, now, callerId),
 	).length;
+	const nightBudget = callerNightBudget(
+		strategy,
+		accounts,
+		model,
+		callerId,
+		ctx,
+		now,
+	);
 	return {
 		poolEnabled: config.enabled,
 		servableSeats,
@@ -445,6 +493,30 @@ export function getProviderCallerStatus(
 					)
 				: null,
 		admissionWaitMs: config.admissionWaitMs,
+		...(nightBudget && { nightBudget }),
+	};
+}
+
+function callerNightBudget(
+	provider: Provider,
+	accounts: Account[],
+	model: string | undefined,
+	callerId: string,
+	ctx: PoolStatusContext,
+	now: number,
+): ProviderNightBudget | null {
+	const pacing = callerNightPacing(ctx.runtime.pool, callerId);
+	if (!pacing) return null;
+	return {
+		night: nightEndAt(pacing, now) !== null,
+		seatsCostEq: seatsNightCostEq(
+			provider,
+			accounts.filter((account) => isFleetSeat(account, ctx)),
+			model,
+			pacing,
+			now,
+			(accountId, since) => ctx.dbOps.getAccountCostSince(accountId, since),
+		),
 	};
 }
 

@@ -44,12 +44,20 @@ export type Availability = {
 	threadRequest: boolean;
 };
 
+/** In recorded cost-equivalent USD. */
+export type ProviderNightBudget = {
+	night: boolean;
+	seatsCostEq: number;
+};
+
 export type ProviderStatus = {
 	/** Whether this provider has an enabled shared-seat pool. */
 	poolEnabled: boolean;
 	servableSeats: number;
 	retryAt: number | null;
 	admissionWaitMs: number;
+	/** Absent when the caller has no night policy on this provider. */
+	nightBudget?: ProviderNightBudget;
 };
 
 export type ServeOutcome =
