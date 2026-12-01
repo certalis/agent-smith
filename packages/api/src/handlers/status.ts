@@ -1,4 +1,10 @@
-import { type Config, nextWindowWarmupAt } from "@agent-smith/config";
+import {
+	type ApiCreditBalance,
+	apiCreditBalance,
+	apiCreditFor,
+	type Config,
+	nextWindowWarmupAt,
+} from "@agent-smith/config";
 import type { DatabaseOperations } from "@agent-smith/database";
 import { jsonResponse } from "@agent-smith/http";
 import type { ProviderRegistry } from "@agent-smith/providers";
@@ -13,9 +19,13 @@ function blockedReason(
 	account: Account,
 	threshold: number,
 	now: number,
+	apiCredit: ApiCreditBalance | null,
 ): string | null {
 	if (account.error_reason) return account.error_reason;
 	if (account.paused) return "disabled by operator";
+	if (apiCredit?.spent) {
+		return `API credit spent until ${new Date(apiCredit.resetAt).toISOString()}`;
+	}
 	if (account.rate_limited_until && account.rate_limited_until > now) {
 		return `rate limited until ${new Date(account.rate_limited_until).toISOString()}`;
 	}
@@ -49,12 +59,25 @@ export function createFleetStatusHandler(
 				nextWindowWarmupAt(config.getTeamRouting(provider), now),
 			)
 			.filter((at): at is number => at !== null);
-		const accounts = dbOps.getAllAccounts().map((account) => ({
-			...serializeAccount(account, providerRegistry, now),
-			blockedReason: blockedReason(account, quotaThreshold, now),
-			quotaWindows: account.quota_state?.windows ?? {},
-			outsideSpend: account.quota_state?.outsideSpend ?? {},
-		}));
+		const apiCredits = config.getApiCredits();
+		const accounts = dbOps.getAllAccounts().map((account) => {
+			const credit = apiCreditFor(apiCredits, account);
+			const apiCredit = credit
+				? apiCreditBalance(
+						credit,
+						account,
+						(since) => dbOps.getAccountCostSince(account.id, since),
+						now,
+					)
+				: null;
+			return {
+				...serializeAccount(account, providerRegistry, now),
+				blockedReason: blockedReason(account, quotaThreshold, now, apiCredit),
+				apiCredit,
+				quotaWindows: account.quota_state?.windows ?? {},
+				outsideSpend: account.quota_state?.outsideSpend ?? {},
+			};
+		});
 
 		return jsonResponse({
 			accounts,

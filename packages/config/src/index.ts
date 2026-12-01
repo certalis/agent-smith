@@ -28,6 +28,12 @@ import {
 	type ProviderWire,
 	type StrategyName,
 } from "@agent-smith/types";
+import {
+	type ApiCreditFileConfig,
+	type ApiCreditSettings,
+	apiCreditSettings,
+	sanitizeApiCredits,
+} from "./api-credits";
 import { BUILTIN_PROVIDER_CONFIGS } from "./builtin-providers";
 import { resolveConfigPath } from "./paths";
 import { hasLegacyConfig, rewriteConfigFile } from "./rewrite-file";
@@ -52,6 +58,8 @@ export interface RuntimeConfig {
 	storeRequestPayloads: boolean;
 	routing: RoutingConfig;
 	providerPools: Record<string, ProviderPoolSettings>;
+	/** Monthly credit of API-key accounts, by provider then account name. */
+	apiCredits: Record<string, Record<string, ApiCreditSettings>>;
 }
 
 export interface ProviderPoolSettings {
@@ -126,6 +134,7 @@ export type ProviderFileConfig = {
 	base_url?: string;
 	models?: Record<string, string>;
 	pool?: ProviderPoolFileConfig;
+	api_credits?: Record<string, ApiCreditFileConfig>;
 };
 
 export type ProviderPoolFileConfig = {
@@ -533,6 +542,8 @@ function sanitizeProviderConfigs(
 		if (models) provider.models = models;
 		const pool = sanitizeProviderPool(entry.pool);
 		if (pool) provider.pool = pool;
+		const apiCredits = sanitizeApiCredits(entry.api_credits);
+		if (apiCredits) provider.api_credits = apiCredits;
 		providers[name] = provider;
 	}
 
@@ -1185,6 +1196,45 @@ export class Config extends EventEmitter {
 		this.persistStrictly("providers", { ...this.data.providers, [name]: rest });
 	}
 
+	getApiCredits(): Record<string, Record<string, ApiCreditSettings>> {
+		return Object.fromEntries(
+			Object.entries(this.data.providers ?? {}).flatMap(([name, provider]) =>
+				provider.api_credits
+					? [
+							[
+								name,
+								Object.fromEntries(
+									Object.entries(provider.api_credits).map(
+										([account, credit]) => [account, apiCreditSettings(credit)],
+									),
+								),
+							],
+						]
+					: [],
+			),
+		);
+	}
+
+	getApiCreditsConfig(name: string): Record<string, ApiCreditFileConfig> {
+		return structuredClone(this.data.providers?.[name]?.api_credits ?? {});
+	}
+
+	/** Replaces the provider's whole map; an empty map removes it. */
+	setApiCredits(name: string, value: unknown): void {
+		if (!this.getProviderConfig(name)) throw new Error("Unknown provider");
+		const sanitized = sanitizeApiCredits(value);
+		if (!sanitized) throw new Error("Invalid API credits");
+		const { api_credits: _old, ...provider } =
+			this.data.providers?.[name] ?? {};
+		this.persistStrictly("providers", {
+			...this.data.providers,
+			[name]:
+				Object.keys(sanitized).length > 0
+					? { ...provider, api_credits: sanitized }
+					: provider,
+		});
+	}
+
 	setRouting(value: unknown): void {
 		if (!isRecord(value))
 			throw new Error("Routing configuration must be an object");
@@ -1303,6 +1353,7 @@ export class Config extends EventEmitter {
 			storeRequestPayloads: this.storesRequestPayloads(),
 			routing: this.getRouting(),
 			providerPools: this.getProviderPoolSettings(),
+			apiCredits: this.getApiCredits(),
 		};
 
 		// Override with environment variables if present
@@ -1388,6 +1439,14 @@ export class Config extends EventEmitter {
 	}
 }
 
+export {
+	type ApiCreditBalance,
+	type ApiCreditFileConfig,
+	type ApiCreditSettings,
+	apiCreditBalance,
+	apiCreditCycle,
+	apiCreditFor,
+} from "./api-credits";
 export { resolveConfigPath } from "./paths";
 export { getPlatformConfigDir } from "./paths-common";
 export { rewriteLegacyConfig } from "./rewrite-config";

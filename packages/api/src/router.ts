@@ -293,6 +293,16 @@ export class APIRouter {
 			"/api/config/providers/:name/pool",
 			(_req, _url, params) => configHandlers.removeProviderPool(params.name),
 		);
+		this.addDynamicRoute(
+			"GET",
+			"/api/config/providers/:name/api-credits",
+			(_req, _url, params) => configHandlers.getApiCredits(params.name),
+		);
+		this.addDynamicRoute(
+			"POST",
+			"/api/config/providers/:name/api-credits",
+			(req, _url, params) => configHandlers.setApiCredits(req, params.name),
+		);
 		this.staticHandlers.set("GET:/api/strategies", () =>
 			configHandlers.getStrategies(),
 		);

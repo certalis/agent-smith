@@ -143,6 +143,7 @@ The configuration file is stored at:
 | `host` | string | `"127.0.0.1"` | Interface to bind; use `AGENT_SMITH_HOST` for deployment overrides |
 | `trust_loopback` | boolean | `true` | Allow direct loopback requests without a key; set `false` behind a same-host reverse proxy that does not forward client-address headers |
 | `providers.<name>.pool` | object | absent | Per-provider subscription pool membership and capacity policy; see below. |
+| `providers.<name>.api_credits` | object | absent | Monthly credit of that provider's API-key accounts, by account name; see [API-key credit](#api-key-credit). |
 | `alerts` | object | every channel off | Where seat alerts go; see [Alerts](#alerts). |
 | `enrollment_emails` | string[] | `[]` | Addresses or exact-domain rules (`*@example.test`) the stable `/pool-enroll` link admits (lowercased, at most 200 entries). Domain rules do not include subdomains. Edit through `POST /api/enrollment-emails`, which applies live. |
 | `providers` | object | see below | Enabled routes and their built-in protocol strategy. |
@@ -351,8 +352,8 @@ companion row, not a replacement for Claude Code's native status line.
 Claude Code adds its warning glyph and the companion's name to that row.
 
 The block text distinguishes five-hour and weekly pool limits, request rate,
-token allocation, traffic burst, temporary capacity, and an unknown upstream
-limit. It shows a retry time only when the upstream supplied one. **Wait**
+token allocation, traffic burst, temporary capacity, a spent API credit
+balance, and an unknown upstream limit. It shows a retry time only when the upstream supplied one. **Wait**
 holds the request only when that time falls inside the configured
 `routing.hold_seconds`; outside that window it returns the same truthful
 block without a duplicate upstream retry. An unknown limit never gets a
@@ -407,6 +408,57 @@ private maps. POST preserves omitted top-level fields; supplying `admission` rep
 nested object. A POST that creates the block saves `enabled: false` unless it
 sends `enabled`, so tuning a provider never turns its sharing on. Use an explicit empty object to clear a private map. The corresponding `DELETE` removes the
 pool block. Changes apply live.
+
+### API-key credit
+
+When Anthropic refuses an API key because its organization is out of credit or
+at its spend limit (a `402 billing_error`, or a `400 invalid_request_error`
+saying the credit balance is too low or the usage limit is reached), that key
+is a capacity block of category `credit-balance`: the request moves to the
+provider's next account, and an ordered-fallback caller moves on to the next
+provider. The key then stays out of rotation until its credit renews.
+
+`providers.<name>.api_credits` says when that is, per API-key account name:
+
+```json
+{
+  "providers": {
+    "anthropic": {
+      "api_credits": {
+        "team-key": {
+          "monthly_usd": 200,
+          "reset_day": 1,
+          "reset_time": "00:00",
+          "time_zone": "UTC"
+        }
+      }
+    }
+  }
+}
+```
+
+| Field | Default | Description |
+|-------|---------|-------------|
+| `monthly_usd` | required | Credit the account receives each cycle, in USD, greater than zero. |
+| `reset_day` | `1` | Day of the month the cycle restarts, `1`–`31`; a later day than the month has falls on its last day. |
+| `reset_time` | `"00:00"` | Local `HH:MM` time of the restart, 24-hour. |
+| `time_zone` | `"UTC"` | IANA time zone `reset_time` is read in, daylight saving included. |
+
+A refused key with an entry is held until its next reset. A refused key without
+one is retried after an hour, in case its balance was topped up. The entry does
+not stop a key before the provider refuses it.
+
+`GET /api/status` reports `apiCredit` on each configured account:
+`monthlyUsd`, `spentUsd` (the list-price cost recorded for the account's
+requests since the cycle started), `remainingUsd`, `cycleStartAt`, `resetAt`
+(epoch milliseconds) and `spent`. A key refused for credit reports
+`remainingUsd: 0` and the block reason `API credit spent until <reset>` until
+the reset, whatever its recorded spend. Spend made with the same key outside
+this proxy is not counted.
+
+`GET /api/config/providers/<name>/api-credits` returns the saved map, and
+`POST` replaces it whole; an empty object removes it. One invalid entry rejects
+the update, and drops the whole map from a hand-edited file. Changes apply live.
 
 ### Router settings
 

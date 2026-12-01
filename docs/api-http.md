@@ -60,6 +60,8 @@ All API responses are in JSON format with `Content-Type: application/json`.
 | `GET /api/config/providers/:name/pool` | Read public pool settings for a provider. |
 | `POST /api/config/providers/:name/pool` | Update snake_case pool fields; omitted top-level fields are preserved, and a new block keeps sharing off unless `enabled` is sent. |
 | `DELETE /api/config/providers/:name/pool` | Remove the provider’s pool block. |
+| `GET /api/config/providers/:name/api-credits` | Read the monthly credit of the provider's API-key accounts. |
+| `POST /api/config/providers/:name/api-credits` | Replace that map whole; an empty object removes it. |
 | `GET /api/config/routing` | Read public Router settings. |
 | `POST /api/config/routing` | Update snake_case Router fields; omitted top-level fields are preserved. |
 

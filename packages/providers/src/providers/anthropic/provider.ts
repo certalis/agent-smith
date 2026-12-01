@@ -1,3 +1,4 @@
+import type { ProviderCapacityBlock } from "@agent-smith/capacity";
 import { BUFFER_SIZES } from "@agent-smith/core";
 import {
 	type Account,
@@ -10,6 +11,7 @@ import {
 	deleteClientCredentialHeaders,
 	deleteTransportHeaders,
 } from "../../base";
+import { classifyAnthropicCreditBlock } from "../../connectors/anthropic-credit-balance";
 import type { RateLimitInfo } from "../../types";
 
 // Hard rate limit statuses that should block account usage
@@ -214,6 +216,12 @@ export class AnthropicProvider extends BaseProvider {
 	name: string = PROVIDER_NAME;
 	defaultBaseUrl: string = DEFAULT_BASE_URL;
 	wire = "anthropic-messages" as const;
+
+	async getCapacityBlock(
+		response: Response,
+	): Promise<ProviderCapacityBlock | null> {
+		return await classifyAnthropicCreditBlock(response);
+	}
 
 	async isQuotaRejection(response: Response): Promise<boolean> {
 		return (
