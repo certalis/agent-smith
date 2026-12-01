@@ -18,6 +18,7 @@ const CATEGORIES = new Set([
 	"burst",
 	"dynamic-throughput",
 	"temporary-capacity",
+	"credit-balance",
 	"unknown",
 ]);
 
@@ -165,6 +166,7 @@ function categoryLabel(category) {
 			burst: "traffic burst",
 			"dynamic-throughput": "temporary provider capacity",
 			"temporary-capacity": "temporary provider capacity",
+			"credit-balance": "a spent API credit balance",
 			unknown: "an unknown provider limit",
 		}[category] ?? "an unknown provider limit"
 	);

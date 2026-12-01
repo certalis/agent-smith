@@ -11,6 +11,7 @@ test("exports a provider-neutral capacity block vocabulary", () => {
 		"burst",
 		"dynamic-throughput",
 		"temporary-capacity",
+		"credit-balance",
 		"unknown",
 	]);
 	expect(isProviderBlockCategory("token-allocation")).toBe(true);

@@ -623,6 +623,19 @@ export class RequestRepository extends BaseRepository<RequestData> {
 		return errors.map((e: { error_message: string }) => e.error_message);
 	}
 
+	sumAccountCostSince(accountId: string, since: number): number {
+		return (
+			this.get<{ cost: number | null }>(
+				`
+				SELECT SUM(cost_usd) AS cost
+				FROM requests
+				WHERE account_used = ? AND timestamp >= ?
+			`,
+				[accountId, since],
+			)?.cost ?? 0
+		);
+	}
+
 	getRequestsByAccount(since?: number): Array<{
 		accountId: string;
 		accountName: string | null;

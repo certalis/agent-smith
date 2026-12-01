@@ -6,6 +6,7 @@ export const PROVIDER_BLOCK_CATEGORIES = [
 	"burst",
 	"dynamic-throughput",
 	"temporary-capacity",
+	"credit-balance",
 	"unknown",
 ] as const;
 

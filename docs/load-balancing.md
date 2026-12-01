@@ -91,7 +91,11 @@ named unattended device. When `true`, it starts at the current provider and may
 continue only to later providers in the configured order after a block; it never
 wraps back to a higher-ranked provider. API-key accounts at those later providers
 keep their ordinary account rules; this policy does not add provider-specific
-ceilings. No other caller, including an interactive Claude Code session, gets an
+ceilings. An API key its provider refuses for credit is such a block: it is
+held out of rotation until its configured monthly credit renews, or rechecked
+hourly without a configured cycle
+([API-key credit](configuration.md#api-key-credit)).
+No other caller, including an interactive Claude Code session, gets an
 automatic provider switch. The same device in an interactive Claude Code session
 keeps the chooser instead of the automatic walk. With `routing.api_key_accounts: "chooser_or_fallback"`, API-key accounts serve
 that walk and chooser-capable requests; an unattended caller without the

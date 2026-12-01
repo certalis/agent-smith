@@ -111,6 +111,21 @@ export function createConfigHandlers(config: Config) {
 			config.removeProviderPool(name);
 			return jsonResponse({ success: true });
 		},
+		getApiCredits: (name: string): Response =>
+			jsonResponse(config.getApiCreditsConfig(name)),
+		setApiCredits: async (req: Request, name: string): Promise<Response> => {
+			try {
+				config.setApiCredits(name, await parseJsonObject(req));
+				return jsonResponse({
+					success: true,
+					data: config.getApiCreditsConfig(name),
+				});
+			} catch (error) {
+				if (error instanceof Error)
+					return errorResponse(BadRequest(error.message));
+				throw error;
+			}
+		},
 		getRouting: (): Response => jsonResponse(publicRouting(config)),
 		setRouting: async (req: Request): Promise<Response> => {
 			try {

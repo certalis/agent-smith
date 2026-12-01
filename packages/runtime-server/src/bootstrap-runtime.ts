@@ -111,6 +111,7 @@ function createRuntimeConfig(config: Config, port: number): RuntimeConfig {
 		storeRequestPayloads: config.storesRequestPayloads(),
 		routing: config.getRouting(),
 		providerPools: config.getProviderPoolSettings(),
+		apiCredits: config.getApiCredits(),
 	};
 }
 
@@ -140,6 +141,7 @@ function wireStrategyHotReload(
 		}
 		if (change.key === "providers" || change.key === "routing") {
 			runtimeConfig.providerPools = config.getProviderPoolSettings();
+			runtimeConfig.apiCredits = config.getApiCredits();
 			runtimeConfig.routing = config.getRouting();
 			proxyContext.providerRegistry.setProviderPools(config.getProviderPools());
 			quotaProbe.reschedule();

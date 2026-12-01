@@ -1,3 +1,4 @@
+import { apiCreditCycle, apiCreditFor } from "@agent-smith/config";
 import { TokenRefreshError } from "@agent-smith/core";
 import { Logger } from "@agent-smith/logger";
 import {
@@ -28,6 +29,7 @@ import { inspectStreamHead } from "./stream-failure";
 
 const API_KEY_AUTH_COOLDOWN_MS = 5 * 60_000;
 const ORGANIZATION_QUARANTINE_MS = 5 * 60_000;
+const UNKNOWN_CREDIT_CYCLE_RECHECK_MS = 60 * 60_000;
 const log = new Logger("ProxyOperations");
 
 type BodyStreamFactory = (
@@ -191,6 +193,17 @@ function recordResponseFacts(
 	return !streaming && info.isRateLimited;
 }
 
+/** Without a configured cycle, the account is retried hourly in case its balance was topped up. */
+function holdUntilCreditRenews(input: ProxyOperationInput): number {
+	const now = Date.now();
+	const credit = apiCreditFor(input.pool.runtime.apiCredits, input.account);
+	const until = credit
+		? apiCreditCycle(credit, now).resetAt
+		: now + UNKNOWN_CREDIT_CYCLE_RECHECK_MS;
+	input.report({ kind: "cooldown", until });
+	return until;
+}
+
 async function classifyUpstreamResponse(
 	input: ProxyOperationInput,
 	upstream: UpstreamResponse,
@@ -205,7 +218,11 @@ async function classifyUpstreamResponse(
 	let response = state.response;
 	const forward = createForwarder(input, upstream, state);
 	const interactive = input.inlineRateLimitRetry;
-	const capacityBlock = await input.ctx.provider.getCapacityBlock?.(response);
+	const reportedBlock = await input.ctx.provider.getCapacityBlock?.(response);
+	const capacityBlock =
+		reportedBlock?.category === "credit-balance"
+			? { ...reportedBlock, retryAt: holdUntilCreditRenews(input) }
+			: reportedBlock;
 	if (capacityBlock) {
 		const quotaRejected = await isQuotaRejection(response, input.ctx.provider);
 		recordResponseFacts(input, response, quotaRejected);
