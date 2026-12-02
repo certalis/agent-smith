@@ -120,8 +120,9 @@ the device's `caller_weekly_max_usage` gives way to each seat's night target:
   ordinary target applies.
 - Such a seat also comes first: the device's new conversations and its
   fallback order take the seat with the soonest such reset before every other
-  eligible seat, `priority` included. A seat at its cap stays ineligible, and a
-  conversation already pinned to another seat stays there.
+  eligible seat, `priority` included. A seat at its cap, or an owner-only seat
+  the device is not listed for, stays ineligible, and a conversation already
+  pinned to another seat stays there.
 - The device may start a request on the seat while its weekly use is below
   that target, never below zero and never above the pool's weekly ceiling.
   Every other cap, the 5-hour `max_usage` included, still applies.
