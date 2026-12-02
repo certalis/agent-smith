@@ -72,6 +72,38 @@ describe("nightWeeklyTarget", () => {
 			nightWeeklyTarget(everyDay, mondayReset, at("2026-12-02T20:00:00Z")),
 		).toBeCloseTo((3 - 0.5) / 7, 10);
 	});
+
+	describe("for a window whose leftover expires before 10:00", () => {
+		const wednesdayNight = at("2026-12-02T22:00:00Z");
+		const thursdayEight = at("2026-12-03T07:00:00Z");
+
+		it.each([
+			["at 08:00 tomorrow", "2026-12-03T07:00:00Z"],
+			["at 10:00 tomorrow", "2026-12-03T09:00:00Z"],
+			["at 03:00 tonight", "2026-12-03T02:00:00Z"],
+		])("allows full use of a window that resets %s", (_, resetAt) => {
+			expect(nightWeeklyTarget(paced, at(resetAt), wednesdayNight)).toBe(1);
+		});
+
+		it("keeps the working-week target for a window that resets at 11:00", () => {
+			expect(
+				nightWeeklyTarget(paced, at("2026-12-03T10:00:00Z"), wednesdayNight),
+			).toBeCloseTo((66 - 14) / 70, 10);
+		});
+
+		it("keeps the working-week target by day and past an earlier cutoff", () => {
+			expect(
+				nightWeeklyTarget(paced, thursdayEight, at("2026-12-02T11:00:00Z")),
+			).toBeCloseTo((60 - 14) / 70, 10);
+			expect(
+				nightWeeklyTarget(
+					nightPacingSettings({ use_up_before: "06:00" }),
+					thursdayEight,
+					wednesdayNight,
+				),
+			).toBeCloseTo((69 - 14) / 70, 10);
+		});
+	});
 });
 
 const directories: string[] = [];
@@ -111,6 +143,7 @@ describe("caller night pacing configuration", () => {
 					working_days: ["mon", "tue"],
 					working_hours: { start: "09:00", end: "17:00" },
 					night_hours: { start: "01:00", end: "05:00" },
+					use_up_before: "08:30",
 				},
 			},
 		});
@@ -123,8 +156,12 @@ describe("caller night pacing configuration", () => {
 				working_days: ["mon", "tue"],
 				working_hours: { start: "09:00", end: "17:00" },
 				night_hours: { start: "01:00", end: "05:00" },
+				use_up_before: "08:30",
 			},
 		});
+		expect(
+			config.getTeamRouting("claude-code").callerNightPacing.box?.useUpBefore,
+		).toBe("08:30");
 	});
 
 	it.each([
@@ -138,6 +175,8 @@ describe("caller night pacing configuration", () => {
 		{ box: { night_hours: { start: "21:00", end: "21:00" } } },
 		{ box: { margin_working_days: -1 } },
 		{ box: { margin_working_days: 8 } },
+		{ box: { use_up_before: "24:00" } },
+		{ box: { use_up_before: 10 } },
 		{ box: null },
 		{ "alice@example.test": {} },
 		"box",

@@ -16,7 +16,8 @@ type LocalHours = { start: string; end: string };
 /**
  * A caller's night policy for weekly seat windows: at night it may use a seat
  * only while the seat's weekly use stays a margin behind the working time
- * elapsed in that window.
+ * elapsed in that window, or all of it when the window resets before
+ * `useUpBefore` on the morning the night ends.
  */
 export interface NightPacingSettings {
 	timeZone: string;
@@ -24,6 +25,7 @@ export interface NightPacingSettings {
 	workingHours: LocalHours;
 	nightHours: LocalHours;
 	marginWorkingDays: number;
+	useUpBefore: string;
 }
 
 export type NightPacingFileConfig = {
@@ -32,6 +34,7 @@ export type NightPacingFileConfig = {
 	working_hours?: LocalHours;
 	night_hours?: LocalHours;
 	margin_working_days?: number;
+	use_up_before?: string;
 };
 
 export const NIGHT_PACING_DEFAULTS: NightPacingSettings = {
@@ -40,6 +43,7 @@ export const NIGHT_PACING_DEFAULTS: NightPacingSettings = {
 	workingHours: { start: "07:00", end: "21:00" },
 	nightHours: { start: "21:00", end: "07:00" },
 	marginWorkingDays: 1,
+	useUpBefore: "10:00",
 };
 
 const NIGHT_PACING_FIELDS = new Set([
@@ -48,6 +52,7 @@ const NIGHT_PACING_FIELDS = new Set([
 	"working_hours",
 	"night_hours",
 	"margin_working_days",
+	"use_up_before",
 ]);
 
 function localHours(value: unknown): LocalHours | undefined {
@@ -113,6 +118,15 @@ export function sanitizeNightPacing(
 		}
 		result.margin_working_days = value.margin_working_days;
 	}
+	if (value.use_up_before !== undefined) {
+		if (
+			typeof value.use_up_before !== "string" ||
+			!LOCAL_TIME.test(value.use_up_before)
+		) {
+			return undefined;
+		}
+		result.use_up_before = value.use_up_before;
+	}
 	return result;
 }
 
@@ -128,6 +142,7 @@ export function nightPacingSettings(
 		nightHours: { ...(file.night_hours ?? NIGHT_PACING_DEFAULTS.nightHours) },
 		marginWorkingDays:
 			file.margin_working_days ?? NIGHT_PACING_DEFAULTS.marginWorkingDays,
+		useUpBefore: file.use_up_before ?? NIGHT_PACING_DEFAULTS.useUpBefore,
 	};
 }
 
@@ -181,16 +196,36 @@ function workingMsBetween(
 	return total;
 }
 
+/** Whether the window resets, at night, before `useUpBefore` on the morning the night ends. */
+function expiresBeforeUseUpTime(
+	pacing: NightPacingSettings,
+	resetAt: number,
+	now: number,
+): boolean {
+	const endAt = nightEndAt(pacing, now);
+	if (endAt === null || resetAt <= now) return false;
+	return (
+		resetAt <=
+		zonedInstant(
+			localDay(endAt, pacing.timeZone).day +
+				localTimeOfDayMs(pacing.useUpBefore),
+			pacing.timeZone,
+		)
+	);
+}
+
 /**
  * The weekly use a paced caller may reach at night in the window ending at
  * `resetAt`: the share of the window's working time already elapsed, less a
- * margin of whole working days left to the humans. It can be negative.
+ * margin of whole working days left to the humans. It can be negative. A
+ * window whose leftover expires before `useUpBefore` may be used in full.
  */
 export function nightWeeklyTarget(
 	pacing: NightPacingSettings,
 	resetAt: number,
 	now: number,
 ): number {
+	if (expiresBeforeUseUpTime(pacing, resetAt, now)) return 1;
 	const windowStart = resetAt - WEEKLY_WINDOW_MS;
 	const workingDayMs =
 		localTimeOfDayMs(pacing.workingHours.end) -

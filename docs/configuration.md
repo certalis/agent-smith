@@ -428,7 +428,8 @@ in step with the working week, keyed by device name like
             "working_days": ["mon", "tue", "wed", "thu", "fri"],
             "working_hours": { "start": "07:00", "end": "21:00" },
             "night_hours": { "start": "21:00", "end": "07:00" },
-            "margin_working_days": 1
+            "margin_working_days": 1,
+            "use_up_before": "10:00"
           }
         }
       }
@@ -444,6 +445,7 @@ in step with the working week, keyed by device name like
 | `working_hours` | `07:00`–`21:00` | Local `HH:MM` start and end of a working day; the start comes first. |
 | `night_hours` | `21:00`–`07:00` | Local `HH:MM` start and end of the night, every day of the week; it may wrap past midnight. |
 | `margin_working_days` | `1` | Working days of use, `0`–`7`, left to people at night. |
+| `use_up_before` | `"10:00"` | Local `HH:MM`: a weekly window resetting by then on the morning the night ends may be used in full that night. |
 
 An empty object takes every default. Behaviour:
 [Night pacing](load-balancing.md#night-pacing). One invalid policy rejects the

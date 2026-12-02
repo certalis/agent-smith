@@ -98,6 +98,10 @@ the device's `caller_weekly_max_usage` gives way to each seat's night target:
   With Monday-to-Friday 07:00–21:00 days and a one-day margin, a window that
   started Monday 07:00 allows 40% on Wednesday night and 80% over the weekend,
   and nothing on Monday night.
+- A weekly window that resets during the night, or by `use_up_before` (10:00)
+  on the morning the night ends, has a night target of 100%: its leftover
+  expires before people could use it. Once it resets, the next window's
+  ordinary target applies.
 - The device may start a request on the seat while its weekly use is below
   that target, never below zero and never above the pool's weekly ceiling.
   Every other cap, the 5-hour `max_usage` included, still applies.

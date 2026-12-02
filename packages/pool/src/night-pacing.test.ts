@@ -127,6 +127,23 @@ describe("nightPacingBlock", () => {
 		});
 	});
 
+	it("lets a window expiring tonight be used up, then paces the next one", () => {
+		const threeTonight = at("2026-12-03T02:00:00Z");
+		const fiveHourByMorning = at("2026-12-03T04:00:00Z");
+		const expiring = seat("a", 0.9, fiveHourByMorning, threeTonight);
+		expect(block(expiring, wednesdayNight)).toBeNull();
+		expect(
+			block(
+				seat("a", 0.9, undefined, at("2026-12-03T10:00:00Z")),
+				wednesdayNight,
+			),
+		).toEqual({ category: "weekly-limit", retryAt: thursdayMorning });
+		expect(block(expiring, at("2026-12-03T02:30:00Z"))).toEqual({
+			category: "weekly-limit",
+			retryAt: thursdayMorning,
+		});
+	});
+
 	it("from five hours before morning starts only windows that reset by then", () => {
 		const late = at("2026-12-03T01:30:00Z");
 		expect(block(seat("a", 0.1, at("2026-12-03T04:00:00Z")), late)).toBeNull();
@@ -284,6 +301,14 @@ describe("getProviderCallerStatus for a paced caller", () => {
 		);
 		expect(status.servableSeats).toBe(1);
 		expect(status.nightBudget?.seatsCostEq).toBeCloseTo(5 * (60 / 45), 6);
+	});
+
+	it("counts a window expiring before 10:00 up to its weekly cap", () => {
+		const thursdayEight = at("2026-12-03T07:00:00Z");
+		expect(
+			statusAt(wednesdayNight, [seat("a", 0.45, undefined, thursdayEight)])
+				.nightBudget?.seatsCostEq,
+		).toBeCloseTo((95 - 45) * (60 / 45), 6);
 	});
 
 	it("stops a seat's night headroom at the pool's weekly cap", () => {
