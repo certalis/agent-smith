@@ -60,6 +60,7 @@ export interface ProviderPoolSettings {
 	preferExpiringQuota: boolean;
 	allowlistedAccountUuids: string[];
 	maxUsage: number;
+	maxUsageByEmail: Record<string, number>;
 	weeklyMaxUsage: number;
 	weeklyMaxUsageByEmail: Record<string, number>;
 	callerWeeklyMaxUsage: Record<string, number>;
@@ -77,6 +78,7 @@ export type TeamRoutingFileConfig = {
 	prefer_expiring_quota?: boolean;
 	allowlisted_account_uuids?: string[];
 	max_usage?: number;
+	max_usage_by_email?: Record<string, number>;
 	weekly_max_usage?: number;
 	weekly_max_usage_by_email?: Record<string, number>;
 	caller_weekly_max_usage?: Record<string, number>;
@@ -134,6 +136,7 @@ export type ProviderPoolFileConfig = {
 	distribution_enabled?: boolean;
 	prefer_expiring_quota?: boolean;
 	max_usage?: number;
+	max_usage_by_email?: Record<string, number>;
 	weekly_max_usage?: number;
 	weekly_max_usage_by_email?: Record<string, number>;
 	caller_weekly_max_usage?: Record<string, number>;
@@ -199,6 +202,7 @@ export const POOL_DEFAULTS: ProviderPoolSettings = {
 	preferExpiringQuota: false,
 	allowlistedAccountUuids: [],
 	maxUsage: 0.9,
+	maxUsageByEmail: {},
 	weeklyMaxUsage: 0.95,
 	weeklyMaxUsageByEmail: {},
 	callerWeeklyMaxUsage: {},
@@ -569,6 +573,25 @@ function isNonNegativeFiniteNumber(value: unknown): value is number {
 	return isFiniteNumber(value) && value >= 0;
 }
 
+/** One invalid or duplicate email drops the whole map, never just that entry. */
+function sanitizeCapsByEmail(
+	value: unknown,
+	maximum: number,
+): Record<string, number> | undefined {
+	if (!isRecord(value)) return undefined;
+	const entries = Object.entries(value);
+	const normalized = entries.map(
+		([email, cap]) => [normalizeEnrollmentEmail(email), cap] as const,
+	);
+	const isValid =
+		normalized.every(
+			([email, cap]) =>
+				email !== undefined && isFiniteNumber(cap) && cap > 0 && cap <= maximum,
+		) && new Set(normalized.map(([email]) => email)).size === entries.length;
+	if (!isValid) return undefined;
+	return Object.fromEntries(normalized) as Record<string, number>;
+}
+
 function sanitizeTeamRouting(
 	value: unknown,
 ): TeamRoutingFileConfig | undefined {
@@ -604,23 +627,14 @@ function sanitizeTeamRouting(
 	) {
 		result.weekly_max_usage = value.weekly_max_usage;
 	}
-	if (isRecord(value.weekly_max_usage_by_email)) {
-		const entries = Object.entries(value.weekly_max_usage_by_email);
-		const normalized = entries.map(
-			([email, cap]) => [normalizeEnrollmentEmail(email), cap] as const,
-		);
-		if (
-			normalized.every(
-				([email, cap]) =>
-					email !== undefined && isFiniteNumber(cap) && cap > 0 && cap <= 1,
-			) &&
-			new Set(normalized.map(([email]) => email)).size === entries.length
-		) {
-			result.weekly_max_usage_by_email = Object.fromEntries(
-				normalized,
-			) as Record<string, number>;
-		}
-	}
+	const maxUsageByEmail = sanitizeCapsByEmail(value.max_usage_by_email, 0.9);
+	if (maxUsageByEmail) result.max_usage_by_email = maxUsageByEmail;
+	const weeklyMaxUsageByEmail = sanitizeCapsByEmail(
+		value.weekly_max_usage_by_email,
+		1,
+	);
+	if (weeklyMaxUsageByEmail)
+		result.weekly_max_usage_by_email = weeklyMaxUsageByEmail;
 	if (isRecord(value.caller_weekly_max_usage)) {
 		const entries = Object.entries(value.caller_weekly_max_usage);
 		if (
@@ -700,6 +714,7 @@ function sanitizeProviderPool(
 		"distribution_enabled",
 		"prefer_expiring_quota",
 		"max_usage",
+		"max_usage_by_email",
 		"weekly_max_usage",
 		"weekly_max_usage_by_email",
 		"caller_weekly_max_usage",
@@ -1040,6 +1055,7 @@ export class Config extends EventEmitter {
 				pool?.prefer_expiring_quota ?? POOL_DEFAULTS.preferExpiringQuota,
 			allowlistedAccountUuids: [...(pool?.members ?? [])],
 			maxUsage: pool?.max_usage ?? POOL_DEFAULTS.maxUsage,
+			maxUsageByEmail: { ...pool?.max_usage_by_email },
 			weeklyMaxUsage: pool?.weekly_max_usage ?? POOL_DEFAULTS.weeklyMaxUsage,
 			weeklyMaxUsageByEmail: { ...pool?.weekly_max_usage_by_email },
 			callerWeeklyMaxUsage: { ...pool?.caller_weekly_max_usage },
@@ -1144,6 +1160,7 @@ export class Config extends EventEmitter {
 			"distribution_enabled",
 			"prefer_expiring_quota",
 			"max_usage",
+			"max_usage_by_email",
 			"weekly_max_usage",
 			"weekly_max_usage_by_email",
 			"caller_weekly_max_usage",

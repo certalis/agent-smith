@@ -17,6 +17,7 @@ const routing: ProviderPoolSettings = {
 	preferExpiringQuota: false,
 	allowlistedAccountUuids: ["existing-seat"],
 	maxUsage: 0.9,
+	maxUsageByEmail: {},
 	weeklyMaxUsage: 0.9,
 	weeklyMaxUsageByEmail: {},
 	callerWeeklyMaxUsage: {},
@@ -60,6 +61,7 @@ describe("local pool policy", () => {
 	it("adds an explicit Claude Code OAuth seat without weakening existing limits", () => {
 		const policy = {
 			...routing,
+			maxUsageByEmail: { "lead@example.test": 0.5 },
 			weeklyMaxUsage: 0.95,
 			weeklyMaxUsageByEmail: { "tech@example.test": 0.3 },
 			callerWeeklyMaxUsage: { alice: 0.7 },
@@ -73,6 +75,7 @@ describe("local pool policy", () => {
 		});
 		expect(providerPoolFileConfig(next)).toMatchObject({
 			members: ["existing-seat", "new-seat"],
+			max_usage_by_email: { "lead@example.test": 0.5 },
 			weekly_max_usage: 0.95,
 			weekly_max_usage_by_email: { "tech@example.test": 0.3 },
 			caller_weekly_max_usage: { alice: 0.7 },

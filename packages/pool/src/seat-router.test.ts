@@ -16,6 +16,7 @@ const config: ProviderPoolSettings = {
 	preferExpiringQuota: false,
 	enabled: true,
 	maxUsage: 0.9,
+	maxUsageByEmail: {},
 	weeklyMaxUsage: 0.9,
 	weeklyMaxUsageByEmail: {},
 	callerWeeklyMaxUsage: {},

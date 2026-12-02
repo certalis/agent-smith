@@ -25,6 +25,7 @@ const routing: ProviderPoolSettings = {
 		"cooling",
 	],
 	maxUsage: 0.9,
+	maxUsageByEmail: {},
 	weeklyMaxUsage: 0.9,
 	weeklyMaxUsageByEmail: {},
 	callerWeeklyMaxUsage: {},

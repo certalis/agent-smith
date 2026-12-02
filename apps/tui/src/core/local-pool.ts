@@ -62,6 +62,7 @@ export function providerPoolFileConfig(
 		prefer_expiring_quota: routing.preferExpiringQuota,
 		members: routing.allowlistedAccountUuids,
 		max_usage: routing.maxUsage,
+		max_usage_by_email: routing.maxUsageByEmail,
 		weekly_max_usage: routing.weeklyMaxUsage,
 		weekly_max_usage_by_email: routing.weeklyMaxUsageByEmail,
 		caller_weekly_max_usage: routing.callerWeeklyMaxUsage,

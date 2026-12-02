@@ -79,6 +79,7 @@ The configuration file is stored at:
         "distribution_enabled": true,
         "prefer_expiring_quota": false,
         "max_usage": 0.9,
+        "max_usage_by_email": {},
         "weekly_max_usage": 0.95,
         "weekly_max_usage_by_email": {},
         "caller_weekly_max_usage": {},
@@ -391,6 +392,7 @@ Unknown or invalid fields in a management update are rejected.
 | `distribution_enabled` | `true` | Disabling drains existing conversation pins and stops placing new ones. |
 | `prefer_expiring_quota` | `false` | Prefer fresh quota close to reset for new pins; hard caps and existing pins remain. |
 | `max_usage` | `0.9` | Non-weekly hard utilization ceiling, greater than zero and at most `0.9`. |
+| `max_usage_by_email` | `{}` | Private per-enrolled-email non-weekly ceilings, greater than zero and at most `0.9`; the lower of this and `max_usage` applies. |
 | `weekly_max_usage` | `0.95` | Weekly hard ceiling, greater than zero and at most `0.95`. |
 | `weekly_max_usage_by_email` | `{}` | Private per-enrolled-email weekly ceilings, up to `1`. |
 | `caller_weekly_max_usage` | `{}` | Private registered-device weekly ceilings; an eligibility rule, not a usage meter. |
@@ -402,7 +404,7 @@ Unknown or invalid fields in a management update are rejected.
 | `block_when_all_full` | `true` | When false, allow one real revalidation per minute when full; it may spend extra usage. |
 
 Email overrides use private enrollment contacts and do not add accounts or
-resume paused accounts. `GET /api/config/providers/<name>/pool` omits the two
+resume paused accounts. `GET /api/config/providers/<name>/pool` omits the three
 private maps. POST preserves omitted top-level fields; supplying `admission` replaces that
 nested object. A POST that creates the block saves `enabled: false` unless it
 sends `enabled`, so tuning a provider never turns its sharing on. Use an explicit empty object to clear a private map. The corresponding `DELETE` removes the
