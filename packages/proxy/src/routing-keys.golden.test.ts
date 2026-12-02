@@ -19,6 +19,7 @@ const config: ProviderPoolSettings = {
 	weeklyMaxUsage: 0.9,
 	weeklyMaxUsageByEmail: {},
 	callerWeeklyMaxUsage: {},
+	callerNightPacing: {},
 	quotaProbeSeconds: 0,
 	blockWhenAllFull: true,
 	windowWarmup: WINDOW_WARMUP_DEFAULTS,

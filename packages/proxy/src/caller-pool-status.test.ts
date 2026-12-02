@@ -150,6 +150,7 @@ describe("getCallerPoolStatus", () => {
 			retryAtMs: null,
 			holdSeconds: 0,
 			admissionWaitMs: 1000,
+			nightBudget: null,
 		});
 	});
 

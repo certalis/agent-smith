@@ -82,6 +82,7 @@ The configuration file is stored at:
         "weekly_max_usage": 0.95,
         "weekly_max_usage_by_email": {},
         "caller_weekly_max_usage": {},
+        "caller_night_pacing": {},
         "quota_probe_seconds": 0,
         "window_warmup": {
           "enabled": false,
@@ -394,6 +395,7 @@ Unknown or invalid fields in a management update are rejected.
 | `weekly_max_usage` | `0.95` | Weekly hard ceiling, greater than zero and at most `0.95`. |
 | `weekly_max_usage_by_email` | `{}` | Private per-enrolled-email weekly ceilings, up to `1`. |
 | `caller_weekly_max_usage` | `{}` | Private registered-device weekly ceilings; an eligibility rule, not a usage meter. |
+| `caller_night_pacing` | `{}` | Private registered-device night policies that replace the device's weekly ceiling at night ([Night pacing](#night-pacing)). |
 | `admission.cap` | `5` | Per-account active-request limit. |
 | `admission.queue_limit` | `25` | Per-account FIFO queue limit. |
 | `admission.wait_ms` | `30000` | Maximum admission wait. |
@@ -402,11 +404,52 @@ Unknown or invalid fields in a management update are rejected.
 | `block_when_all_full` | `true` | When false, allow one real revalidation per minute when full; it may spend extra usage. |
 
 Email overrides use private enrollment contacts and do not add accounts or
-resume paused accounts. `GET /api/config/providers/<name>/pool` omits the two
+resume paused accounts. `GET /api/config/providers/<name>/pool` omits the three
 private maps. POST preserves omitted top-level fields; supplying `admission` replaces that
 nested object. A POST that creates the block saves `enabled: false` unless it
 sends `enabled`, so tuning a provider never turns its sharing on. Use an explicit empty object to clear a private map. The corresponding `DELETE` removes the
 pool block. Changes apply live.
+
+#### Night pacing
+
+`caller_night_pacing` lets one registered device use the pool's seats at night
+in step with the working week, keyed by device name like
+`caller_weekly_max_usage`:
+
+```json
+{
+  "providers": {
+    "claude-code": {
+      "pool": {
+        "caller_weekly_max_usage": { "agents-box": 0.5 },
+        "caller_night_pacing": {
+          "agents-box": {
+            "time_zone": "Europe/Paris",
+            "working_days": ["mon", "tue", "wed", "thu", "fri"],
+            "working_hours": { "start": "07:00", "end": "21:00" },
+            "night_hours": { "start": "21:00", "end": "07:00" },
+            "margin_working_days": 1,
+            "use_up_before": "10:00"
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+| Field | Default | Description |
+|-------|---------|-------------|
+| `time_zone` | `"Europe/Paris"` | IANA time zone the hours and days are read in. |
+| `working_days` | `["mon", …, "fri"]` | Days whose working hours count, from `sun`–`sat`, no repeats. |
+| `working_hours` | `07:00`–`21:00` | Local `HH:MM` start and end of a working day; the start comes first. |
+| `night_hours` | `21:00`–`07:00` | Local `HH:MM` start and end of the night, every day of the week; it may wrap past midnight. |
+| `margin_working_days` | `1` | Working days of use, `0`–`7`, left to people at night. |
+| `use_up_before` | `"10:00"` | Local `HH:MM`: a weekly window resetting by then on the morning the night ends may be used in full that night. |
+
+An empty object takes every default. Behaviour:
+[Night pacing](load-balancing.md#night-pacing). One invalid policy rejects the
+update, and drops the whole map from a hand-edited file.
 
 ### Router settings
 

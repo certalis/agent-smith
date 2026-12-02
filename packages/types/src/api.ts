@@ -28,9 +28,20 @@ export interface PoolStatus {
 	admissionWaitMs: number;
 }
 
+/** What the caller may still spend tonight, in recorded cost-equivalent USD. */
+export interface CallerNightBudget {
+	costEq: number;
+	creditsCostEq: number;
+	seatsCostEq: number;
+	night: boolean;
+	computedAtMs: number;
+}
+
 /** One registered caller's view of a provider pool; `provider` is the pool's first provider. */
 export interface CallerPoolStatus extends PoolStatus {
 	pool: ProviderWire;
+	/** Null when the caller has no night policy on the pool. */
+	nightBudget: CallerNightBudget | null;
 }
 
 /**

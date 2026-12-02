@@ -29,6 +29,12 @@ import {
 	type StrategyName,
 } from "@agent-smith/types";
 import { BUILTIN_PROVIDER_CONFIGS } from "./builtin-providers";
+import {
+	type NightPacingFileConfig,
+	type NightPacingSettings,
+	nightPacingSettings,
+	sanitizeNightPacing,
+} from "./night-pacing";
 import { resolveConfigPath } from "./paths";
 import { hasLegacyConfig, rewriteConfigFile } from "./rewrite-file";
 import {
@@ -63,6 +69,7 @@ export interface ProviderPoolSettings {
 	weeklyMaxUsage: number;
 	weeklyMaxUsageByEmail: Record<string, number>;
 	callerWeeklyMaxUsage: Record<string, number>;
+	callerNightPacing: Record<string, NightPacingSettings>;
 	admissionCap: number;
 	admissionQueueLimit: number;
 	admissionWaitMs: number;
@@ -137,6 +144,7 @@ export type ProviderPoolFileConfig = {
 	weekly_max_usage?: number;
 	weekly_max_usage_by_email?: Record<string, number>;
 	caller_weekly_max_usage?: Record<string, number>;
+	caller_night_pacing?: Record<string, NightPacingFileConfig>;
 	admission?: { cap?: number; queue_limit?: number; wait_ms?: number };
 	quota_probe_seconds?: number;
 	window_warmup?: WindowWarmupFileConfig;
@@ -202,6 +210,7 @@ export const POOL_DEFAULTS: ProviderPoolSettings = {
 	weeklyMaxUsage: 0.95,
 	weeklyMaxUsageByEmail: {},
 	callerWeeklyMaxUsage: {},
+	callerNightPacing: {},
 	admissionCap: 5,
 	admissionQueueLimit: 25,
 	admissionWaitMs: 30_000,
@@ -724,7 +733,24 @@ function sanitizeProviderPool(
 	}
 	if (typeof value.block_when_all_full === "boolean")
 		pool.block_when_all_full = value.block_when_all_full;
+	const nightPacing = sanitizeCallerNightPacing(value.caller_night_pacing);
+	if (nightPacing) pool.caller_night_pacing = nightPacing;
 	return pool;
+}
+
+function sanitizeCallerNightPacing(
+	value: unknown,
+): Record<string, NightPacingFileConfig> | undefined {
+	if (!isRecord(value)) return undefined;
+	const entries = Object.entries(value).map(
+		([caller, pacing]) => [caller, sanitizeNightPacing(pacing)] as const,
+	);
+	return entries.length <= MAX_CALLERS &&
+		entries.every(
+			([caller, pacing]) => CALLER_ID_PATTERN.test(caller) && pacing,
+		)
+		? (Object.fromEntries(entries) as Record<string, NightPacingFileConfig>)
+		: undefined;
 }
 
 function sanitizeRouting(value: unknown): RoutingFileConfig | undefined {
@@ -1043,6 +1069,11 @@ export class Config extends EventEmitter {
 			weeklyMaxUsage: pool?.weekly_max_usage ?? POOL_DEFAULTS.weeklyMaxUsage,
 			weeklyMaxUsageByEmail: { ...pool?.weekly_max_usage_by_email },
 			callerWeeklyMaxUsage: { ...pool?.caller_weekly_max_usage },
+			callerNightPacing: Object.fromEntries(
+				Object.entries(pool?.caller_night_pacing ?? {}).map(
+					([caller, pacing]) => [caller, nightPacingSettings(pacing)],
+				),
+			),
 			admissionCap: pool?.admission?.cap ?? POOL_DEFAULTS.admissionCap,
 			admissionQueueLimit:
 				pool?.admission?.queue_limit ?? POOL_DEFAULTS.admissionQueueLimit,
@@ -1147,6 +1178,7 @@ export class Config extends EventEmitter {
 			"weekly_max_usage",
 			"weekly_max_usage_by_email",
 			"caller_weekly_max_usage",
+			"caller_night_pacing",
 			"admission",
 			"quota_probe_seconds",
 			"window_warmup",
@@ -1388,6 +1420,15 @@ export class Config extends EventEmitter {
 	}
 }
 
+export {
+	expiresBeforeUseUpTime,
+	NIGHT_PACING_DEFAULTS,
+	type NightPacingFileConfig,
+	type NightPacingSettings,
+	nightEndAt,
+	nightWeeklyTarget,
+	WEEKLY_WINDOW_MS,
+} from "./night-pacing";
 export { resolveConfigPath } from "./paths";
 export { getPlatformConfigDir } from "./paths-common";
 export { rewriteLegacyConfig } from "./rewrite-config";

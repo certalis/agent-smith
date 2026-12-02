@@ -358,12 +358,20 @@ returns 401 and is never echoed:
   "eligibleAccounts": 1,
   "retryAtMs": null,
   "holdSeconds": 0,
-  "admissionWaitMs": 1000
+  "admissionWaitMs": 1000,
+  "nightBudget": {
+    "costEq": 112.5,
+    "creditsCostEq": 0,
+    "seatsCostEq": 112.5,
+    "night": true,
+    "computedAtMs": 1764709200000
+  }
 }
 ```
 
 `provider` is the pool's first provider. Its allowlisted seats count under the
-caller's `caller_weekly_max_usage` ceiling. When the caller has
+caller's `caller_weekly_max_usage` ceiling, or at night under its
+[night pacing](load-balancing.md#night-pacing). When the caller has
 `routing.callers.<device>.allow_fallbacks: true`, every later provider of the pool counts
 too, as that caller's requests reach them: allowlisted seats, and API-key
 accounts that are neither paused nor cooling. `eligibleAccounts` is the total
@@ -373,7 +381,16 @@ without it a provider with a `models` map still counts. `routingEnabled` is true
 when at least one provider reachable by this caller has an enabled subscription
 pool. A provider without a pool can still contribute reachable personal seats
 or API-key accounts, so `eligibleAccounts` can be nonzero when it is false.
-`admissionWaitMs` comes from the route's first reachable provider. An unknown
+`admissionWaitMs` comes from the route's first reachable provider.
+`nightBudget` is null unless a provider this caller reaches has a
+`caller_night_pacing` policy for it. Otherwise it is an estimate, in
+cost-equivalent USD rounded to cents, of what the caller may still spend under
+its night targets: `seatsCostEq` is the seats' remaining night headroom priced
+at their recorded cost per weekly point, `creditsCostEq` the credit left on the
+reachable API keys, and `costEq` their sum. API-key credit is not counted yet,
+so `creditsCostEq` is 0. `night` says whether the caller is in its night hours;
+by day the figures preview the targets as they stand. `computedAtMs` is when
+the estimate was made, in epoch milliseconds. An unknown
 wire, an empty/overlong model, a model no route provider serves, or `pool`
 together with `provider` returns 400.
 

@@ -1,5 +1,6 @@
 import type {
 	ProviderCapacityBlock,
+	ProviderStatus,
 	RoutedProvider,
 	RouteRequest,
 	ServeOutcome,
@@ -441,5 +442,28 @@ export async function getCallerPoolStatus(input: {
 				: null,
 		holdSeconds: input.holdSeconds,
 		admissionWaitMs: statuses[0]?.admissionWaitMs ?? 0,
+		nightBudget: callerNightBudget(statuses, Date.now()),
+	};
+}
+
+function toCents(value: number): number {
+	return Math.round(value * 100) / 100;
+}
+
+/** Null unless the caller has a night policy on a provider it may reach; API-key credit is not counted yet. */
+function callerNightBudget(statuses: ProviderStatus[], now: number) {
+	const budgets = statuses.flatMap((status) =>
+		status.nightBudget ? [status.nightBudget] : [],
+	);
+	if (budgets.length === 0) return null;
+	const seatsCostEq = toCents(
+		budgets.reduce((sum, budget) => sum + budget.seatsCostEq, 0),
+	);
+	return {
+		costEq: seatsCostEq,
+		creditsCostEq: 0,
+		seatsCostEq,
+		night: budgets.some((budget) => budget.night),
+		computedAtMs: now,
 	};
 }

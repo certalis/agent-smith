@@ -382,6 +382,10 @@ export class DatabaseOperations implements StrategyStore, Disposable {
 		});
 	}
 
+	getAccountCostSince(accountId: string, since: number): number {
+		return this.requests.sumAccountCostSince(accountId, since);
+	}
+
 	updateRequestUsage(requestId: string, usage: RequestData["usage"]): void {
 		this.requests.updateUsage(requestId, usage);
 	}

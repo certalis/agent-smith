@@ -1,5 +1,9 @@
-import { expect, test } from "bun:test";
-import type { RoutedProvider, RouteRequest } from "@agent-smith/capacity";
+import { expect, setSystemTime, test } from "bun:test";
+import type {
+	ProviderStatus,
+	RoutedProvider,
+	RouteRequest,
+} from "@agent-smith/capacity";
 import {
 	type ConversationProviderRoutingStore,
 	getCallerPoolStatus,
@@ -634,6 +638,7 @@ test("caller status uses only reachable provider pool facts and the first provid
 		retryAtMs: null,
 		holdSeconds: 20,
 		admissionWaitMs: 1700,
+		nightBudget: null,
 	});
 	expect(reached).toEqual(["codex:true"]);
 	reached.length = 0;
@@ -645,6 +650,66 @@ test("caller status uses only reachable provider pool facts and the first provid
 		admissionWaitMs: 1700,
 	});
 	expect(reached).toEqual(["codex:true", "next:true"]);
+});
+
+test("caller status sums a night budget over reachable providers only when one paces the caller", async () => {
+	const now = 1_700_000_000_000;
+	setSystemTime(new Date(now));
+	const route = {
+		scope: { kind: "pool-route", wire: "anthropic-messages" },
+	} as RouteRequest;
+	const status = (nightBudget: ProviderStatus["nightBudget"]) => ({
+		poolEnabled: true,
+		servableSeats: 0,
+		retryAt: null,
+		admissionWaitMs: 0,
+		nightBudget,
+	});
+	const providersWith = (...budgets: ProviderStatus["nightBudget"][]) =>
+		budgets.map((budget, index) => ({
+			name: `provider-${index}`,
+			status: async () => status(budget),
+		})) as unknown as RoutedProvider[];
+	const input = {
+		route,
+		apiKeyAccounts: true,
+		holdSeconds: 0,
+		orderedFallback: true,
+	};
+	try {
+		expect(
+			(
+				await getCallerPoolStatus({
+					...input,
+					providers: providersWith(
+						{ night: false, seatsCostEq: 5.333 },
+						undefined,
+						{ night: true, seatsCostEq: 2.004 },
+					),
+				})
+			)?.nightBudget,
+		).toEqual({
+			costEq: 7.34,
+			creditsCostEq: 0,
+			seatsCostEq: 7.34,
+			night: true,
+			computedAtMs: now,
+		});
+		expect(
+			(
+				await getCallerPoolStatus({
+					...input,
+					orderedFallback: false,
+					providers: providersWith(undefined, {
+						night: true,
+						seatsCostEq: 1,
+					}),
+				})
+			)?.nightBudget,
+		).toBeNull();
+	} finally {
+		setSystemTime();
+	}
 });
 
 test("unpooled status remains reachable and does not borrow an unreachable pool", async () => {

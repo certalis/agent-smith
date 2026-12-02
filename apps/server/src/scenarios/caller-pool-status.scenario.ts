@@ -145,6 +145,7 @@ export default defineScenario({
 				retryAtMs: null,
 				holdSeconds: 0,
 				admissionWaitMs: 30000,
+				nightBudget: null,
 			}),
 		},
 		{
