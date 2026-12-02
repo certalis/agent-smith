@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { POOL_DEFAULTS } from "@agent-smith/config";
 import type { Account } from "@agent-smith/types";
 import type { PoolAttemptRequest, ProxyAttempt } from "./attempt-executor";
 import { serveSelectedAccounts } from "./provider-supply";
@@ -11,7 +12,7 @@ function requestFor(attempts: ProxyAttempt[]): PoolAttemptRequest {
 	return {
 		req: new Request("http://localhost/test"),
 		ctx: {
-			runtime: { pool: { enabled: false } },
+			runtime: { pool: { ...POOL_DEFAULTS } },
 			provider: {},
 			providerName: "fake",
 		},
@@ -211,7 +212,7 @@ test("a provider object selects and serves its own available account", async () 
 		runtime: {
 			quotaThreshold: 0.98,
 			routing: { holdSeconds: 0 },
-			providerPools: { [provider.name]: { enabled: false } },
+			providerPools: { [provider.name]: { ...POOL_DEFAULTS } },
 		},
 		strategy: { select: (accounts: Account[]) => accounts },
 		dbOps: {
@@ -267,7 +268,7 @@ test("a provider without a team pool reports a usable direct account", async () 
 			quotaThreshold: 0.98,
 			routing: { holdSeconds: 0 },
 			providerPools: {
-				[provider.name]: { enabled: false, admissionWaitMs: 0 },
+				[provider.name]: { ...POOL_DEFAULTS, admissionWaitMs: 0 },
 			},
 		},
 		dbOps: {
@@ -342,7 +343,7 @@ test("websocket selection has no admission permit or in-flight count", async () 
 		runtime: {
 			quotaThreshold: 0.98,
 			routing: { holdSeconds: 0 },
-			providerPools: { [provider.name]: { enabled: true } },
+			providerPools: { [provider.name]: { ...POOL_DEFAULTS, enabled: true } },
 		},
 		strategy: { select: (accounts: Account[]) => accounts },
 		dbOps: {
@@ -410,14 +411,9 @@ test("caller status counts an API-key account when ordered fallback reaches it",
 			routing: { holdSeconds: 0 },
 			providerPools: {
 				[provider.name]: {
+					...POOL_DEFAULTS,
 					enabled: true,
-					allowlistedAccountUuids: [],
-					maxUsage: 0.9,
-					maxUsageByEmail: {},
 					weeklyMaxUsage: 0.9,
-					weeklyMaxUsageByEmail: {},
-					callerWeeklyMaxUsage: {},
-					callerNightPacing: {},
 					admissionWaitMs: 100,
 				},
 			},
@@ -518,7 +514,7 @@ test("availability checks the serving provider's mapped model buckets", async ()
 		runtime: {
 			quotaThreshold: 0.98,
 			routing: { holdSeconds: 0 },
-			providerPools: { [provider.name]: { enabled: false } },
+			providerPools: { [provider.name]: { ...POOL_DEFAULTS } },
 		},
 		dbOps: {
 			getAvailableAccountsByProvider: () => [blocked],
@@ -609,13 +605,10 @@ test.each([
 			routing: { holdSeconds: 0 },
 			providerPools: {
 				[provider.name]: {
+					...POOL_DEFAULTS,
 					enabled: true,
 					allowlistedAccountUuids: ["wanted-uuid", "other-uuid"],
-					maxUsage: 0.9,
-					maxUsageByEmail: {},
 					weeklyMaxUsage: 0.9,
-					weeklyMaxUsageByEmail: {},
-					callerWeeklyMaxUsage: {},
 				},
 			},
 		},
@@ -766,7 +759,7 @@ test("preparing and serving a route keeps selected accounts inside the pool and 
 		runtime: {
 			quotaThreshold: 0.98,
 			routing: { holdSeconds: 0 },
-			providerPools: { [provider.name]: { enabled: false } },
+			providerPools: { [provider.name]: { ...POOL_DEFAULTS } },
 		},
 		strategy: { select: (accounts: Account[]) => accounts },
 		dbOps: {
@@ -842,14 +835,9 @@ test("caller status maps the requested model exactly once", async () => {
 			routing: { holdSeconds: 0 },
 			providerPools: {
 				[provider.name]: {
+					...POOL_DEFAULTS,
 					enabled: true,
-					allowlistedAccountUuids: [],
-					maxUsage: 0.9,
-					maxUsageByEmail: {},
 					weeklyMaxUsage: 0.9,
-					weeklyMaxUsageByEmail: {},
-					callerWeeklyMaxUsage: {},
-					callerNightPacing: {},
 					admissionWaitMs: 100,
 				},
 			},
@@ -929,7 +917,7 @@ test("a pooled thread uses the serving provider session parser while pins use th
 		runtime: {
 			quotaThreshold: 0.98,
 			routing: { holdSeconds: 0 },
-			providerPools: { [provider.name]: { enabled: false } },
+			providerPools: { [provider.name]: { ...POOL_DEFAULTS } },
 		},
 		strategy: { select: (accounts: Account[]) => accounts },
 		dbOps: {
@@ -1020,14 +1008,10 @@ test("pool status without a caller maps its requested model", async () => {
 			routing: { holdSeconds: 0 },
 			providerPools: {
 				[provider.name]: {
+					...POOL_DEFAULTS,
 					enabled: true,
 					allowlistedAccountUuids: ["seat"],
-					maxUsage: 0.9,
-					maxUsageByEmail: {},
 					weeklyMaxUsage: 0.9,
-					weeklyMaxUsageByEmail: {},
-					callerWeeklyMaxUsage: {},
-					callerNightPacing: {},
 					admissionWaitMs: 100,
 				},
 			},
@@ -1082,7 +1066,7 @@ test("closing a websocket session during a failed refresh prevents trying the ne
 		runtime: {
 			quotaThreshold: 0.98,
 			routing: { holdSeconds: 0 },
-			providerPools: { [provider.name]: { enabled: false } },
+			providerPools: { [provider.name]: { ...POOL_DEFAULTS } },
 		},
 		strategy: { select: (accounts: Account[]) => accounts },
 		dbOps: {

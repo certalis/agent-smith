@@ -216,12 +216,10 @@ describe("selectAccountsForRequest", () => {
 			runtime: {
 				quotaThreshold: 0.98,
 				pool: {
+					...POOL_DEFAULTS,
 					enabled: true,
 					allowlistedAccountUuids: ["seat"],
-					maxUsage: 0.9,
-					maxUsageByEmail: {},
 					weeklyMaxUsage: 0.9,
-					weeklyMaxUsageByEmail: {},
 				},
 			},
 			strategy: { select: (accounts: Account[]) => accounts },
@@ -274,12 +272,10 @@ describe("selectAccountsForRequest", () => {
 			runtime: {
 				quotaThreshold: 0.98,
 				pool: {
+					...POOL_DEFAULTS,
 					enabled: true,
 					allowlistedAccountUuids: ["capped-seat", "available-seat"],
-					maxUsage: 0.9,
-					maxUsageByEmail: {},
 					weeklyMaxUsage: 0.9,
-					weeklyMaxUsageByEmail: {},
 				},
 			},
 			strategy: { select: (accounts: Account[]) => accounts },
@@ -326,12 +322,10 @@ describe("selectAccountsForRequest", () => {
 			runtime: {
 				quotaThreshold: 0.98,
 				pool: {
+					...POOL_DEFAULTS,
 					enabled: true,
 					allowlistedAccountUuids: ["unknown-reset-seat"],
-					maxUsage: 0.9,
-					maxUsageByEmail: {},
 					weeklyMaxUsage: 0.9,
-					weeklyMaxUsageByEmail: {},
 				},
 			},
 			strategy: { select: (accounts: Account[]) => accounts },
@@ -373,7 +367,7 @@ describe("selectAccountsForRequest", () => {
 			quotaProbeAt: new Map([["claude-code", now]]),
 			runtime: {
 				quotaThreshold: 0.98,
-				pool: { enabled: false, blockWhenAllFull: false },
+				pool: { ...POOL_DEFAULTS, blockWhenAllFull: false },
 			},
 			strategy: { select: (accounts: Account[]) => accounts },
 			dbOps: {
@@ -421,14 +415,9 @@ describe("selectAccountsForRequest", () => {
 			runtime: {
 				quotaThreshold: 0.98,
 				pool: {
+					...POOL_DEFAULTS,
 					enabled: true,
 					allowlistedAccountUuids: ["seat"],
-					maxUsage: 0.9,
-					maxUsageByEmail: {},
-					weeklyMaxUsage: 0.95,
-					weeklyMaxUsageByEmail: {},
-					callerWeeklyMaxUsage: {},
-					callerNightPacing: {},
 				},
 			},
 			strategy: { select: (accounts: Account[]) => accounts },
@@ -486,14 +475,11 @@ describe("selectAccountsForRequest", () => {
 			runtime: {
 				quotaThreshold: 0.98,
 				pool: {
+					...POOL_DEFAULTS,
 					enabled: true,
 					allowlistedAccountUuids: ["seat"],
-					maxUsage: 0.9,
-					maxUsageByEmail: {},
-					weeklyMaxUsage: 0.95,
 					weeklyMaxUsageByEmail: { "full@example.test": 1 },
 					callerWeeklyMaxUsage: { alice: 0.9 },
-					callerNightPacing: {},
 				},
 			},
 			strategy: { select: (accounts: Account[]) => accounts },
@@ -562,14 +548,9 @@ describe("selectAccountsForRequest", () => {
 			runtime: {
 				quotaThreshold: 0.8,
 				pool: {
+					...POOL_DEFAULTS,
 					enabled: true,
 					allowlistedAccountUuids: ["seat"],
-					maxUsage: 0.9,
-					maxUsageByEmail: {},
-					weeklyMaxUsage: 0.95,
-					weeklyMaxUsageByEmail: {},
-					callerWeeklyMaxUsage: {},
-					callerNightPacing: {},
 				},
 			},
 			strategy: { select: (accounts: Account[]) => accounts },
@@ -627,14 +608,11 @@ describe("selectAccountsForRequest", () => {
 				runtime: {
 					quotaThreshold: 0.98,
 					pool: {
+						...POOL_DEFAULTS,
 						enabled: true,
 						allowlistedAccountUuids: seats.map(
 							(account) => account.account_uuid,
 						),
-						weeklyMaxUsage: 0.95,
-						weeklyMaxUsageByEmail: {},
-						callerWeeklyMaxUsage: {},
-						blockWhenAllFull: true,
 						...pool,
 					},
 				},
@@ -733,15 +711,11 @@ describe("selectAccountsForRequest", () => {
 			runtime: {
 				quotaThreshold: 0.98,
 				pool: {
+					...POOL_DEFAULTS,
 					blockWhenAllFull: false,
 					enabled: true,
 					allowlistedAccountUuids: ["seat"],
-					maxUsage: 0.9,
-					maxUsageByEmail: {},
-					weeklyMaxUsage: 0.95,
-					weeklyMaxUsageByEmail: {},
 					callerWeeklyMaxUsage: { alice: 0.7 },
-					callerNightPacing: {},
 				},
 			},
 			quotaProbeAt: new Map<string, number>(),
