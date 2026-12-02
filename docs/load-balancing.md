@@ -75,7 +75,10 @@ Without a conversation key, or with distribution disabled, this option has no
 effect. The same rule applies to Claude Code and Codex pinned conversations.
 
 Pooled seats keep their `max_usage` ceiling (never above `0.9`) for 5-hour and
-other non-weekly windows. Weekly windows use `weekly_max_usage` (default `0.95`)
+other non-weekly windows. `max_usage_by_email` lowers it for one enrolled
+account and every caller: `{"dev@example.test": 0.5}` stops routing to that
+seat once its 5-hour window reaches 50%. A value above `max_usage` changes
+nothing. Weekly windows use `weekly_max_usage` (default `0.95`)
 unless `weekly_max_usage_by_email` sets an explicit ceiling for one account.
 `caller_weekly_max_usage` remains an additional, lower ceiling for one named
 authenticated device.

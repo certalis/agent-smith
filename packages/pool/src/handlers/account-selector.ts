@@ -86,6 +86,19 @@ function isQuotaBlocking(
 	);
 }
 
+function capForAccountEmail(
+	capsByEmail: Record<string, number>,
+	account: Account,
+	ctx: SeatPolicyContext,
+): number | undefined {
+	if (Object.keys(capsByEmail).length === 0) return undefined;
+	const email = ctx.dbOps
+		.getEnrollmentContact(account.id)
+		?.email?.trim()
+		.toLowerCase();
+	return email ? capsByEmail[email] : undefined;
+}
+
 function pooledMaxUsage(
 	provider: Provider,
 	account: Account,
@@ -98,15 +111,24 @@ function pooledMaxUsage(
 	if (teamRouting?.enabled !== true || !isAllowlisted(account, teamRouting))
 		return undefined;
 	if (!provider.isWeeklyBucket(bucket)) {
-		return { limit: teamRouting.maxUsage, overridesFleetThreshold: false };
+		const accountCap = capForAccountEmail(
+			teamRouting.maxUsageByEmail,
+			account,
+			ctx,
+		);
+		return {
+			limit: Math.min(
+				teamRouting.maxUsage,
+				accountCap ?? Number.POSITIVE_INFINITY,
+			),
+			overridesFleetThreshold: false,
+		};
 	}
-	const email = ctx.dbOps
-		.getEnrollmentContact(account.id)
-		?.email?.trim()
-		.toLowerCase();
-	const accountOverride = email
-		? teamRouting.weeklyMaxUsageByEmail[email]
-		: undefined;
+	const accountOverride = capForAccountEmail(
+		teamRouting.weeklyMaxUsageByEmail,
+		account,
+		ctx,
+	);
 	const callerOverride =
 		callerId &&
 		Object.hasOwn(teamRouting.callerWeeklyMaxUsage, callerId) &&

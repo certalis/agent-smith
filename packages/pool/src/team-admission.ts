@@ -103,6 +103,7 @@ export class TeamAdmission {
 			preferExpiringQuota: false,
 			allowlistedAccountUuids: [],
 			maxUsage: 0.9,
+			maxUsageByEmail: {},
 			weeklyMaxUsage: 0.95,
 			weeklyMaxUsageByEmail: {},
 			callerWeeklyMaxUsage: {},

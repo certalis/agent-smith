@@ -18,6 +18,7 @@ import { parseJsonObject } from "../utils/json";
 
 function publicProviderPool(config: Config, name: string) {
 	const {
+		maxUsageByEmail: _fiveHour,
 		weeklyMaxUsageByEmail: _weekly,
 		callerWeeklyMaxUsage: _caller,
 		callerNightPacing: _nightPacing,

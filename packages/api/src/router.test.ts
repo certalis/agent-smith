@@ -1762,6 +1762,7 @@ it("updates separate provider pool and routing endpoints without exposing privat
 				enabled: true,
 				pool: {
 					members: ["seat"],
+					max_usage_by_email: { "lead@example.test": 0.5 },
 					weekly_max_usage_by_email: { "owner@example.test": 0.8 },
 					caller_weekly_max_usage: { box: 0.7 },
 					caller_night_pacing: { box: { time_zone: "Asia/Tokyo" } },
@@ -1781,6 +1782,7 @@ it("updates separate provider pool and routing endpoints without exposing privat
 	);
 	expect(pool.status).toBe(200);
 	const poolText = await pool.text();
+	expect(poolText).not.toContain("lead@example.test");
 	expect(poolText).not.toContain("owner@example.test");
 	expect(poolText).not.toContain("box");
 	expect(poolText).not.toContain("Asia/Tokyo");
@@ -1792,6 +1794,7 @@ it("updates separate provider pool and routing endpoints without exposing privat
 	);
 	expect(poolUpdate.status).toBe(200);
 	expect(config.getTeamRouting("claude-code")).toMatchObject({
+		maxUsageByEmail: { "lead@example.test": 0.5 },
 		weeklyMaxUsageByEmail: { "owner@example.test": 0.8 },
 		callerWeeklyMaxUsage: { box: 0.7 },
 		callerNightPacing: { box: { timeZone: "Asia/Tokyo" } },

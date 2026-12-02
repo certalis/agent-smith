@@ -217,6 +217,7 @@ describe("selectAccountsForRequest", () => {
 					enabled: true,
 					allowlistedAccountUuids: ["seat"],
 					maxUsage: 0.9,
+					maxUsageByEmail: {},
 					weeklyMaxUsage: 0.9,
 					weeklyMaxUsageByEmail: {},
 				},
@@ -274,6 +275,7 @@ describe("selectAccountsForRequest", () => {
 					enabled: true,
 					allowlistedAccountUuids: ["capped-seat", "available-seat"],
 					maxUsage: 0.9,
+					maxUsageByEmail: {},
 					weeklyMaxUsage: 0.9,
 					weeklyMaxUsageByEmail: {},
 				},
@@ -325,6 +327,7 @@ describe("selectAccountsForRequest", () => {
 					enabled: true,
 					allowlistedAccountUuids: ["unknown-reset-seat"],
 					maxUsage: 0.9,
+					maxUsageByEmail: {},
 					weeklyMaxUsage: 0.9,
 					weeklyMaxUsageByEmail: {},
 				},
@@ -419,6 +422,7 @@ describe("selectAccountsForRequest", () => {
 					enabled: true,
 					allowlistedAccountUuids: ["seat"],
 					maxUsage: 0.9,
+					maxUsageByEmail: {},
 					weeklyMaxUsage: 0.95,
 					weeklyMaxUsageByEmail: {},
 					callerWeeklyMaxUsage: {},
@@ -483,6 +487,7 @@ describe("selectAccountsForRequest", () => {
 					enabled: true,
 					allowlistedAccountUuids: ["seat"],
 					maxUsage: 0.9,
+					maxUsageByEmail: {},
 					weeklyMaxUsage: 0.95,
 					weeklyMaxUsageByEmail: { "full@example.test": 1 },
 					callerWeeklyMaxUsage: { alice: 0.9 },
@@ -558,6 +563,7 @@ describe("selectAccountsForRequest", () => {
 					enabled: true,
 					allowlistedAccountUuids: ["seat"],
 					maxUsage: 0.9,
+					maxUsageByEmail: {},
 					weeklyMaxUsage: 0.95,
 					weeklyMaxUsageByEmail: {},
 					callerWeeklyMaxUsage: {},
@@ -583,6 +589,119 @@ describe("selectAccountsForRequest", () => {
 				ctx,
 			),
 		).toEqual([]);
+	});
+
+	describe("five-hour cap by enrolled email", () => {
+		const now = 1_700_000_000_000;
+		const window = (resetAt: number, utilization: number) => ({
+			resetAt,
+			seenAt: now,
+			status: "allowed" as const,
+			utilization,
+		});
+		const seat = (name: string, fiveHour: number, weekly = 0) =>
+			Object.assign(createAccount(name, name, "claude-code"), {
+				auth_method: "oauth" as const,
+				account_uuid: name,
+				quota_state: {
+					windows: {
+						unified5h: window(now + 60_000, fiveHour),
+						unified7d: window(now + 120_000, weekly),
+					},
+				},
+			});
+		function servedSeats(
+			seats: Account[],
+			pool: { maxUsage: number; maxUsageByEmail: Record<string, number> },
+			callerId?: string,
+		): string[] {
+			setSystemTime(new Date(now));
+			const ctx = {
+				providerName: "claude-code",
+				provider: {
+					quotaBucketsFor: () => undefined,
+					isWeeklyBucket: (bucket: string) => bucket === "unified7d",
+				},
+				runtime: {
+					quotaThreshold: 0.98,
+					pool: {
+						enabled: true,
+						allowlistedAccountUuids: seats.map(
+							(account) => account.account_uuid,
+						),
+						weeklyMaxUsage: 0.95,
+						weeklyMaxUsageByEmail: {},
+						callerWeeklyMaxUsage: {},
+						blockWhenAllFull: true,
+						...pool,
+					},
+				},
+				strategy: { select: (accounts: Account[]) => accounts },
+				dbOps: {
+					getAvailableAccountsByProvider: () => seats,
+					getEnrollmentContact: (accountId: string) => ({
+						email: `${accountId}@Example.test `,
+					}),
+				},
+				teamRouter: { order: (accounts: Account[]) => accounts },
+			} as unknown as ResolvedPoolContext;
+			return selectAccountsForRequest(
+				{
+					id: "five-hour-email-cap",
+					method: "POST",
+					path: "/v1/claude-code/v1/messages",
+					timestamp: now,
+				},
+				ctx,
+				callerId === undefined
+					? undefined
+					: {
+							body: null,
+							callerId,
+							contentType: null,
+							model: undefined,
+							provider: "claude-code",
+							sessionId: null,
+						},
+			).map((account) => account.name);
+		}
+
+		it("skips an account once its five-hour use reaches its own cap", () => {
+			expect(
+				servedSeats([seat("capped", 0.5), seat("other", 0.5)], {
+					maxUsage: 0.9,
+					maxUsageByEmail: { "capped@example.test": 0.5 },
+				}),
+			).toEqual(["other"]);
+		});
+
+		it("applies a cap below the pool cap to every caller", () => {
+			const seats = [seat("capped", 0.6), seat("other", 0.6)];
+			const pool = {
+				maxUsage: 0.9,
+				maxUsageByEmail: { "capped@example.test": 0.5 },
+			};
+			expect(servedSeats(seats, pool)).toEqual(["other"]);
+			expect(servedSeats(seats, pool, "alice")).toEqual(["other"]);
+		});
+
+		it("keeps the pool cap when the account cap is above it", () => {
+			expect(
+				servedSeats([seat("capped", 0.6)], {
+					maxUsage: 0.5,
+					maxUsageByEmail: { "capped@example.test": 0.8 },
+				}),
+			).toEqual([]);
+		});
+
+		it("leaves weekly windows to the weekly caps", () => {
+			expect(
+				servedSeats([seat("capped", 0.1, 0.6)], {
+					maxUsage: 0.9,
+					maxUsageByEmail: { "capped@example.test": 0.5 },
+				}),
+			).toEqual(["capped"]);
+		});
 	});
 
 	it("does not use a caller-capped weekly family for revalidation", () => {
@@ -616,6 +735,7 @@ describe("selectAccountsForRequest", () => {
 					enabled: true,
 					allowlistedAccountUuids: ["seat"],
 					maxUsage: 0.9,
+					maxUsageByEmail: {},
 					weeklyMaxUsage: 0.95,
 					weeklyMaxUsageByEmail: {},
 					callerWeeklyMaxUsage: { alice: 0.7 },

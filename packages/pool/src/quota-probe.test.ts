@@ -11,6 +11,7 @@ const config = {
 	preferExpiringQuota: false,
 	allowlistedAccountUuids: ["seat"],
 	maxUsage: 0.9,
+	maxUsageByEmail: {},
 	weeklyMaxUsage: 0.9,
 	weeklyMaxUsageByEmail: {},
 	callerWeeklyMaxUsage: {},
