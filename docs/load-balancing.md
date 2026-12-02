@@ -90,6 +90,18 @@ once-per-minute revalidation path. If every pooled seat is spent for that
 caller, a request normally receives a 429 with the nearest reset; setting
 `routing.hold_seconds` lets a request wait only for a reset within that bounded period.
 
+`owner_devices_by_email` reserves an enrolled account for its owner's
+registered devices: `{"dev@example.test": ["dev-laptop"]}` lets only requests
+sent with the `dev-laptop` device key use that seat. Every other request,
+including the forwarding key, the administrator key and trusted loopback, skips
+it like a capped seat, in selection, the revalidation probe,
+`GET /api/pool-status?pool=<wire>` (its `nightBudget` included) and the 429
+retry time. The rule holds while the pool block exists, even with sharing
+turned off. Fleet-wide answers (the full-fleet alert and
+`GET /api/pool-status?provider=<name>`) still count the seat, because its
+owner can use it. The daily window warm-up still starts its 5-hour window, and
+the quota probe still reads it.
+
 ### Night pacing
 
 `caller_night_pacing` paces one named device's use of the seats at night

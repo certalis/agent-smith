@@ -144,6 +144,22 @@ function pooledMaxUsage(
 	};
 }
 
+/** An owner-only seat serves only the registered devices listed for its enrolled email. */
+export function servesCaller(
+	account: Account,
+	ctx: SeatPolicyContext,
+	callerId: string | undefined,
+): boolean {
+	const ownerDevices = ctx.runtime.pool?.ownerDevicesByEmail;
+	if (!ownerDevices || Object.keys(ownerDevices).length === 0) return true;
+	const email = ctx.dbOps
+		.getEnrollmentContact(account.id)
+		?.email?.trim()
+		.toLowerCase();
+	if (!email || !Object.hasOwn(ownerDevices, email)) return true;
+	return callerId !== undefined && !!ownerDevices[email]?.includes(callerId);
+}
+
 function isQuotaEligible(
 	provider: Provider,
 	account: Account,
@@ -488,15 +504,17 @@ export function getProviderCallerStatus(
 	if (!strategy) throw new Error(`Unknown provider '${provider}'`);
 	const config = ctx.runtime.pool;
 	const now = Date.now();
-	const accounts = config.enabled
-		? callerPoolAccounts(provider, ctx, apiKeyAccounts)
-		: ctx.dbOps
-				.getAccountsByProvider(provider)
-				.filter(
-					(account) =>
-						!account.paused &&
-						(apiKeyAccounts || account.auth_method !== "api_key"),
-				);
+	const accounts = (
+		config.enabled
+			? callerPoolAccounts(provider, ctx, apiKeyAccounts)
+			: ctx.dbOps
+					.getAccountsByProvider(provider)
+					.filter(
+						(account) =>
+							!account.paused &&
+							(apiKeyAccounts || account.auth_method !== "api_key"),
+					)
+	).filter((account) => servesCaller(account, ctx, callerId));
 	const servableSeats = accounts.filter((account) =>
 		isServableNow(strategy, account, model, ctx, now, callerId),
 	).length;
@@ -666,7 +684,11 @@ export function getOrderedAccounts(
 	const callerId = teamRequest?.callerId;
 	const providerAccounts = ctx.dbOps
 		.getAvailableAccountsByProvider(ctx.providerName)
-		.filter((account) => refreshBackoffUntil(account, now) === null);
+		.filter(
+			(account) =>
+				refreshBackoffUntil(account, now) === null &&
+				servesCaller(account, ctx, callerId),
+		);
 	const eligible = providerAccounts.filter((account) =>
 		isQuotaEligible(
 			ctx.provider,

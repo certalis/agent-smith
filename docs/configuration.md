@@ -84,6 +84,7 @@ The configuration file is stored at:
         "weekly_max_usage_by_email": {},
         "caller_weekly_max_usage": {},
         "caller_night_pacing": {},
+        "owner_devices_by_email": {},
         "quota_probe_seconds": 0,
         "window_warmup": {
           "enabled": false,
@@ -398,6 +399,7 @@ Unknown or invalid fields in a management update are rejected.
 | `weekly_max_usage_by_email` | `{}` | Private per-enrolled-email weekly ceilings, up to `1`. |
 | `caller_weekly_max_usage` | `{}` | Private registered-device weekly ceilings; an eligibility rule, not a usage meter. |
 | `caller_night_pacing` | `{}` | Private registered-device night policies that replace the device's weekly ceiling at night ([Night pacing](#night-pacing)). |
+| `owner_devices_by_email` | `{}` | Private owner-only accounts: enrolled email → registered device names allowed to use that account. |
 | `admission.cap` | `5` | Per-account active-request limit. |
 | `admission.queue_limit` | `25` | Per-account FIFO queue limit. |
 | `admission.wait_ms` | `30000` | Maximum admission wait. |
@@ -406,11 +408,22 @@ Unknown or invalid fields in a management update are rejected.
 | `block_when_all_full` | `true` | When false, allow one real revalidation per minute when full; it may spend extra usage. |
 
 Email overrides use private enrollment contacts and do not add accounts or
-resume paused accounts. `GET /api/config/providers/<name>/pool` omits the three
+resume paused accounts. `GET /api/config/providers/<name>/pool` omits the five
 private maps. POST preserves omitted top-level fields; supplying `admission` replaces that
 nested object. A POST that creates the block saves `enabled: false` unless it
 sends `enabled`, so tuning a provider never turns its sharing on. Use an explicit empty object to clear a private map. The corresponding `DELETE` removes the
 pool block. Changes apply live.
+
+`owner_devices_by_email` keeps a developer's own subscription in the pool for
+that developer only, for example
+`{"dev@example.test": ["dev-laptop", "dev-desktop"]}`. Each device name must be
+a name in `AGENT_SMITH_CLIENT_KEYS_FILE`, so **the developer must send a
+registered device key to reach their own owner-only account through the pool**.
+The forwarding key, the administrator key and trusted loopback requests carry
+no device name, so they never reach it. Every other caller skips that account
+as if it were capped; when no other seat has room they get the pool's usual
+`429` with the nearest reset of the seats they may use. Each email needs at
+least one device, and one invalid or duplicate entry rejects the whole map.
 
 #### Night pacing
 

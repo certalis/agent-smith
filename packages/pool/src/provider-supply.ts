@@ -28,6 +28,7 @@ import {
 	getSoonestQuotaReset,
 	isEveryAccountQuotaBlocked,
 	isServableNow,
+	servesCaller,
 } from "./handlers/account-selector";
 import {
 	getThreadBoundAccountId,
@@ -285,12 +286,13 @@ export class ProviderSupply implements RoutedProvider {
 			return threadAccount;
 		};
 		const seatsFor = (fleet: Account[]) => {
-			const eligible =
+			const eligible = (
 				ctx.teamRouter?.eligibleAccounts(
 					fleet,
 					teamRequest,
 					ctx.runtime.pool,
-				) ?? fleet;
+				) ?? fleet
+			).filter((account) => servesCaller(account, ctx, route.callerId));
 			const id = getThreadAccount();
 			return id ? eligible.filter((account) => account.id === id) : eligible;
 		};
@@ -435,6 +437,7 @@ export class ProviderSupply implements RoutedProvider {
 					route.apiKeyAccounts && account.auth_method === "api_key";
 				return (
 					(pooled || keyReached) &&
+					servesCaller(account, ctx, route.callerId) &&
 					isServableNow(
 						this.provider,
 						account,

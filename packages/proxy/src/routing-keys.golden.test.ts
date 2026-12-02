@@ -21,6 +21,7 @@ const config: ProviderPoolSettings = {
 	weeklyMaxUsageByEmail: {},
 	callerWeeklyMaxUsage: {},
 	callerNightPacing: {},
+	ownerDevicesByEmail: {},
 	quotaProbeSeconds: 0,
 	blockWhenAllFull: true,
 	windowWarmup: WINDOW_WARMUP_DEFAULTS,
