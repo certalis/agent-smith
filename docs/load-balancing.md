@@ -90,6 +90,18 @@ once-per-minute revalidation path. If every pooled seat is spent for that
 caller, a request normally receives a 429 with the nearest reset; setting
 `routing.hold_seconds` lets a request wait only for a reset within that bounded period.
 
+`owner_devices_by_email` reserves an enrolled account for its owner's
+registered devices: `{"dev@example.test": ["dev-laptop"]}` lets only requests
+sent with the `dev-laptop` device key use that seat. Every other request,
+including the forwarding key, the administrator key and trusted loopback, skips
+it like a capped seat, in selection, the revalidation probe,
+`GET /api/pool-status?pool=<wire>` (its `nightBudget` included) and the 429
+retry time. The rule holds while the pool block exists, even with sharing
+turned off. Fleet-wide answers (the full-fleet alert and
+`GET /api/pool-status?provider=<name>`) still count the seat, because its
+owner can use it. The daily window warm-up still starts its 5-hour window, and
+the quota probe still reads it.
+
 ### Night pacing
 
 `caller_night_pacing` paces one named device's use of the seats at night
@@ -108,8 +120,9 @@ the device's `caller_weekly_max_usage` gives way to each seat's night target:
   ordinary target applies.
 - Such a seat also comes first: the device's new conversations and its
   fallback order take the seat with the soonest such reset before every other
-  eligible seat, `priority` included. A seat at its cap stays ineligible, and a
-  conversation already pinned to another seat stays there.
+  eligible seat, `priority` included. A seat at its cap, or an owner-only seat
+  the device is not listed for, stays ineligible, and a conversation already
+  pinned to another seat stays there.
 - The device may start a request on the seat while its weekly use is below
   that target, never below zero and never above the pool's weekly ceiling.
   Every other cap, the 5-hour `max_usage` included, still applies.

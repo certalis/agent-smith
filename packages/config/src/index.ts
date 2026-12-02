@@ -71,6 +71,7 @@ export interface ProviderPoolSettings {
 	weeklyMaxUsageByEmail: Record<string, number>;
 	callerWeeklyMaxUsage: Record<string, number>;
 	callerNightPacing: Record<string, NightPacingSettings>;
+	ownerDevicesByEmail: Record<string, string[]>;
 	admissionCap: number;
 	admissionQueueLimit: number;
 	admissionWaitMs: number;
@@ -89,6 +90,7 @@ export type TeamRoutingFileConfig = {
 	weekly_max_usage?: number;
 	weekly_max_usage_by_email?: Record<string, number>;
 	caller_weekly_max_usage?: Record<string, number>;
+	owner_devices_by_email?: Record<string, string[]>;
 	caller_provider_fallback?: Record<string, "ordered">;
 	admission_cap?: number;
 	admission_queue_limit?: number;
@@ -148,6 +150,7 @@ export type ProviderPoolFileConfig = {
 	weekly_max_usage_by_email?: Record<string, number>;
 	caller_weekly_max_usage?: Record<string, number>;
 	caller_night_pacing?: Record<string, NightPacingFileConfig>;
+	owner_devices_by_email?: Record<string, string[]>;
 	admission?: { cap?: number; queue_limit?: number; wait_ms?: number };
 	quota_probe_seconds?: number;
 	window_warmup?: WindowWarmupFileConfig;
@@ -215,6 +218,7 @@ export const POOL_DEFAULTS: ProviderPoolSettings = {
 	weeklyMaxUsageByEmail: {},
 	callerWeeklyMaxUsage: {},
 	callerNightPacing: {},
+	ownerDevicesByEmail: {},
 	admissionCap: 5,
 	admissionQueueLimit: 25,
 	admissionWaitMs: 30_000,
@@ -601,6 +605,37 @@ function sanitizeCapsByEmail(
 	return Object.fromEntries(normalized) as Record<string, number>;
 }
 
+function isDeviceList(value: unknown): value is string[] {
+	return (
+		Array.isArray(value) &&
+		value.length > 0 &&
+		value.length <= MAX_CALLERS &&
+		value.every(
+			(device) => typeof device === "string" && CALLER_ID_PATTERN.test(device),
+		) &&
+		new Set(value).size === value.length
+	);
+}
+
+/** One invalid or duplicate entry drops the whole map, never just that entry. */
+function sanitizeOwnerDevicesByEmail(
+	value: unknown,
+): Record<string, string[]> | undefined {
+	if (!isRecord(value)) return undefined;
+	const entries = Object.entries(value);
+	const normalized = entries.map(
+		([email, devices]) => [normalizeEnrollmentEmail(email), devices] as const,
+	);
+	const isValid =
+		normalized.every(
+			([email, devices]) => email !== undefined && isDeviceList(devices),
+		) && new Set(normalized.map(([email]) => email)).size === entries.length;
+	if (!isValid) return undefined;
+	return Object.fromEntries(
+		normalized.map(([email, devices]) => [email, [...(devices as string[])]]),
+	);
+}
+
 function sanitizeTeamRouting(
 	value: unknown,
 ): TeamRoutingFileConfig | undefined {
@@ -662,6 +697,10 @@ function sanitizeTeamRouting(
 			>;
 		}
 	}
+	const ownerDevicesByEmail = sanitizeOwnerDevicesByEmail(
+		value.owner_devices_by_email,
+	);
+	if (ownerDevicesByEmail) result.owner_devices_by_email = ownerDevicesByEmail;
 	if (isRecord(value.caller_provider_fallback)) {
 		const entries = Object.entries(value.caller_provider_fallback);
 		if (
@@ -727,6 +766,7 @@ function sanitizeProviderPool(
 		"weekly_max_usage",
 		"weekly_max_usage_by_email",
 		"caller_weekly_max_usage",
+		"owner_devices_by_email",
 		"quota_probe_seconds",
 		"window_warmup",
 	] as const) {
@@ -1090,6 +1130,7 @@ export class Config extends EventEmitter {
 					([caller, pacing]) => [caller, nightPacingSettings(pacing)],
 				),
 			),
+			ownerDevicesByEmail: structuredClone(pool?.owner_devices_by_email ?? {}),
 			admissionCap: pool?.admission?.cap ?? POOL_DEFAULTS.admissionCap,
 			admissionQueueLimit:
 				pool?.admission?.queue_limit ?? POOL_DEFAULTS.admissionQueueLimit,
@@ -1196,6 +1237,7 @@ export class Config extends EventEmitter {
 			"weekly_max_usage_by_email",
 			"caller_weekly_max_usage",
 			"caller_night_pacing",
+			"owner_devices_by_email",
 			"admission",
 			"quota_probe_seconds",
 			"window_warmup",

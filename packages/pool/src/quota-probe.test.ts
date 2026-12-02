@@ -16,6 +16,7 @@ const config = {
 	weeklyMaxUsageByEmail: {},
 	callerWeeklyMaxUsage: {},
 	callerNightPacing: {},
+	ownerDevicesByEmail: {},
 	admissionCap: 1,
 	admissionQueueLimit: 1,
 	admissionWaitMs: 1,

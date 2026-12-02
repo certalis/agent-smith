@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, setSystemTime } from "bun:test";
+import { POOL_DEFAULTS } from "@agent-smith/config";
 import type { Account, AccountProvider, RequestMeta } from "@agent-smith/types";
 import type { ResolvedPoolContext } from "../pool-context";
 import {
+	getProviderCallerStatus,
 	getSoonestQuotaReset,
 	selectAccountsForRequest,
 } from "./account-selector";
@@ -214,12 +216,10 @@ describe("selectAccountsForRequest", () => {
 			runtime: {
 				quotaThreshold: 0.98,
 				pool: {
+					...POOL_DEFAULTS,
 					enabled: true,
 					allowlistedAccountUuids: ["seat"],
-					maxUsage: 0.9,
-					maxUsageByEmail: {},
 					weeklyMaxUsage: 0.9,
-					weeklyMaxUsageByEmail: {},
 				},
 			},
 			strategy: { select: (accounts: Account[]) => accounts },
@@ -272,12 +272,10 @@ describe("selectAccountsForRequest", () => {
 			runtime: {
 				quotaThreshold: 0.98,
 				pool: {
+					...POOL_DEFAULTS,
 					enabled: true,
 					allowlistedAccountUuids: ["capped-seat", "available-seat"],
-					maxUsage: 0.9,
-					maxUsageByEmail: {},
 					weeklyMaxUsage: 0.9,
-					weeklyMaxUsageByEmail: {},
 				},
 			},
 			strategy: { select: (accounts: Account[]) => accounts },
@@ -324,12 +322,10 @@ describe("selectAccountsForRequest", () => {
 			runtime: {
 				quotaThreshold: 0.98,
 				pool: {
+					...POOL_DEFAULTS,
 					enabled: true,
 					allowlistedAccountUuids: ["unknown-reset-seat"],
-					maxUsage: 0.9,
-					maxUsageByEmail: {},
 					weeklyMaxUsage: 0.9,
-					weeklyMaxUsageByEmail: {},
 				},
 			},
 			strategy: { select: (accounts: Account[]) => accounts },
@@ -371,7 +367,7 @@ describe("selectAccountsForRequest", () => {
 			quotaProbeAt: new Map([["claude-code", now]]),
 			runtime: {
 				quotaThreshold: 0.98,
-				pool: { enabled: false, blockWhenAllFull: false },
+				pool: { ...POOL_DEFAULTS, blockWhenAllFull: false },
 			},
 			strategy: { select: (accounts: Account[]) => accounts },
 			dbOps: {
@@ -419,14 +415,9 @@ describe("selectAccountsForRequest", () => {
 			runtime: {
 				quotaThreshold: 0.98,
 				pool: {
+					...POOL_DEFAULTS,
 					enabled: true,
 					allowlistedAccountUuids: ["seat"],
-					maxUsage: 0.9,
-					maxUsageByEmail: {},
-					weeklyMaxUsage: 0.95,
-					weeklyMaxUsageByEmail: {},
-					callerWeeklyMaxUsage: {},
-					callerNightPacing: {},
 				},
 			},
 			strategy: { select: (accounts: Account[]) => accounts },
@@ -484,14 +475,11 @@ describe("selectAccountsForRequest", () => {
 			runtime: {
 				quotaThreshold: 0.98,
 				pool: {
+					...POOL_DEFAULTS,
 					enabled: true,
 					allowlistedAccountUuids: ["seat"],
-					maxUsage: 0.9,
-					maxUsageByEmail: {},
-					weeklyMaxUsage: 0.95,
 					weeklyMaxUsageByEmail: { "full@example.test": 1 },
 					callerWeeklyMaxUsage: { alice: 0.9 },
-					callerNightPacing: {},
 				},
 			},
 			strategy: { select: (accounts: Account[]) => accounts },
@@ -560,14 +548,9 @@ describe("selectAccountsForRequest", () => {
 			runtime: {
 				quotaThreshold: 0.8,
 				pool: {
+					...POOL_DEFAULTS,
 					enabled: true,
 					allowlistedAccountUuids: ["seat"],
-					maxUsage: 0.9,
-					maxUsageByEmail: {},
-					weeklyMaxUsage: 0.95,
-					weeklyMaxUsageByEmail: {},
-					callerWeeklyMaxUsage: {},
-					callerNightPacing: {},
 				},
 			},
 			strategy: { select: (accounts: Account[]) => accounts },
@@ -625,14 +608,11 @@ describe("selectAccountsForRequest", () => {
 				runtime: {
 					quotaThreshold: 0.98,
 					pool: {
+						...POOL_DEFAULTS,
 						enabled: true,
 						allowlistedAccountUuids: seats.map(
 							(account) => account.account_uuid,
 						),
-						weeklyMaxUsage: 0.95,
-						weeklyMaxUsageByEmail: {},
-						callerWeeklyMaxUsage: {},
-						blockWhenAllFull: true,
 						...pool,
 					},
 				},
@@ -731,15 +711,11 @@ describe("selectAccountsForRequest", () => {
 			runtime: {
 				quotaThreshold: 0.98,
 				pool: {
+					...POOL_DEFAULTS,
 					blockWhenAllFull: false,
 					enabled: true,
 					allowlistedAccountUuids: ["seat"],
-					maxUsage: 0.9,
-					maxUsageByEmail: {},
-					weeklyMaxUsage: 0.95,
-					weeklyMaxUsageByEmail: {},
 					callerWeeklyMaxUsage: { alice: 0.7 },
-					callerNightPacing: {},
 				},
 			},
 			quotaProbeAt: new Map<string, number>(),
@@ -771,5 +747,108 @@ describe("selectAccountsForRequest", () => {
 				},
 			),
 		).toEqual([]);
+	});
+});
+
+describe("owner-only accounts", () => {
+	const now = 1_700_000_000_000;
+	const seatReset = now + 60 * 60 * 1_000;
+
+	function seat(name: string, fiveHour: number): Account {
+		return Object.assign(createAccount(name, name, "claude-code"), {
+			auth_method: "oauth" as const,
+			account_uuid: name,
+			quota_state: {
+				windows: {
+					unified5h: {
+						resetAt: seatReset,
+						seenAt: now,
+						status: "allowed" as const,
+						utilization: fiveHour,
+					},
+				},
+			},
+		});
+	}
+
+	function poolContext(seats: Account[]) {
+		return {
+			providerName: "claude-code",
+			provider: quotaProvider,
+			providerRegistry: { getProvider: () => quotaProvider },
+			runtime: {
+				quotaThreshold: 0.98,
+				pool: {
+					...POOL_DEFAULTS,
+					enabled: true,
+					allowlistedAccountUuids: seats.map((account) => account.name),
+					ownerDevicesByEmail: { "owned@example.test": ["dev-laptop"] },
+				},
+			},
+			strategy: { select: (accounts: Account[]) => accounts },
+			dbOps: {
+				getAccountsByProvider: () => seats,
+				getAvailableAccountsByProvider: () => seats,
+				getEnrollmentContact: (accountId: string) => ({
+					email: ` ${accountId}@Example.test `,
+				}),
+			},
+			teamRouter: { order: (accounts: Account[]) => accounts },
+		} as unknown as ResolvedPoolContext;
+	}
+
+	function servedTo(seats: Account[], callerId?: string): string[] {
+		setSystemTime(new Date(now));
+		return selectAccountsForRequest(
+			{
+				id: "owner-only",
+				method: "POST",
+				path: "/v1/claude-code/v1/messages",
+				timestamp: now,
+			},
+			poolContext(seats),
+			{
+				body: null,
+				callerId,
+				contentType: null,
+				model: undefined,
+				provider: "claude-code",
+				sessionId: null,
+			},
+		).map((account) => account.name);
+	}
+
+	it("serves the account to a device listed for its owner", () => {
+		expect(
+			servedTo([seat("owned", 0.1), seat("shared", 0.2)], "dev-laptop"),
+		).toEqual(["owned", "shared"]);
+	});
+
+	it("skips the account for another device and for a request without a device key", () => {
+		const seats = [seat("owned", 0.1), seat("shared", 0.2)];
+		expect(servedTo(seats, "alice-laptop")).toEqual(["shared"]);
+		expect(servedTo(seats)).toEqual(["shared"]);
+	});
+
+	it("answers a non-owner as a full pool when only the owner-only account is left", () => {
+		const seats = [seat("owned", 0.1), seat("shared", 0.95)];
+		expect(servedTo(seats, "alice-laptop")).toEqual([]);
+		expect(servedTo(seats, "dev-laptop")).toEqual(["owned"]);
+		const statusFor = (callerId: string) =>
+			getProviderCallerStatus(
+				"claude-code",
+				undefined,
+				callerId,
+				poolContext(seats),
+				false,
+			);
+		expect(statusFor("alice-laptop")).toMatchObject({
+			servableSeats: 0,
+			retryAt: seatReset,
+		});
+		expect(statusFor("dev-laptop")).toMatchObject({
+			servableSeats: 1,
+			retryAt: null,
+		});
 	});
 });

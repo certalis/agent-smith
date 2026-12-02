@@ -352,6 +352,29 @@ describe("getProviderCallerStatus for a paced caller", () => {
 		});
 	});
 
+	it("leaves an owner-only seat out of a budget the caller cannot spend", () => {
+		const ownedBy = (device: string) => ({
+			...pool,
+			ownerDevicesByEmail: { "owner@example.test": [device] },
+		});
+		const statusWhenOwnedBy = (device: string) =>
+			statusAt(
+				saturdayNight,
+				[seat("a", 0.3)],
+				"box",
+				ownedBy(device),
+				"owner@example.test",
+			);
+		expect(statusWhenOwnedBy("laptop")).toMatchObject({
+			servableSeats: 0,
+			nightBudget: { night: true, seatsCostEq: 0 },
+		});
+		expect(statusWhenOwnedBy("box").nightBudget?.seatsCostEq).toBeCloseTo(
+			50 * 2,
+			6,
+		);
+	});
+
 	it("stops a seat's night headroom at the pool's weekly cap", () => {
 		expect(
 			statusAt(saturdayNight, [seat("a", 0.3)], "box", {
@@ -377,8 +400,10 @@ describe("selectAccountsForRequest for a paced caller", () => {
 		accounts: Account[],
 		sessionId: string | null = "run",
 		router = new TeamRouter(),
+		owned?: { account: string; devices: string[] },
 	) {
 		setSystemTime(new Date(now));
+		const ownerEmail = "owner@example.test";
 		const ctx = {
 			providerName: "claude-code",
 			provider,
@@ -389,6 +414,9 @@ describe("selectAccountsForRequest for a paced caller", () => {
 						"claude-code": {
 							...pool,
 							allowlistedAccountUuids: accounts.map((account) => account.name),
+							...(owned && {
+								ownerDevicesByEmail: { [ownerEmail]: owned.devices },
+							}),
 						},
 					},
 				} as unknown as Parameters<typeof runtimeForProvider>[0],
@@ -397,7 +425,8 @@ describe("selectAccountsForRequest for a paced caller", () => {
 			strategy: { select: (seats: Account[]) => seats },
 			dbOps: {
 				getAvailableAccountsByProvider: () => accounts,
-				getEnrollmentContact: () => undefined,
+				getEnrollmentContact: (accountId: string) =>
+					accountId === owned?.account ? { email: ownerEmail } : undefined,
 				countConversationPinsByAccount: () => new Map(),
 				deleteExpiredConversationPins: () => undefined,
 				getConversationPin: () => null,
@@ -428,6 +457,16 @@ describe("selectAccountsForRequest for a paced caller", () => {
 			"expiring",
 			"steady",
 		]);
+	});
+
+	it("never puts first an expiring week on a seat the caller may not use", () => {
+		const ownedBy = (device: string) =>
+			pick(wednesdayNight, [steady, expiring(0.45)], "run", new TeamRouter(), {
+				account: "expiring",
+				devices: [device],
+			});
+		expect(ownedBy("laptop")).toEqual(["steady"]);
+		expect(ownedBy("box")).toEqual(["expiring", "steady"]);
 	});
 
 	it("uses up the soonest of two expiring weeks first", () => {

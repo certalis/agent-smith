@@ -371,7 +371,8 @@ returns 401 and is never echoed:
 
 `provider` is the pool's first provider. Its allowlisted seats count under the
 caller's `caller_weekly_max_usage` ceiling, or at night under its
-[night pacing](load-balancing.md#night-pacing). When the caller has
+[night pacing](load-balancing.md#night-pacing); an owner-only seat in
+`owner_devices_by_email` counts only for a device listed for it. When the caller has
 `routing.callers.<device>.allow_fallbacks: true`, every later provider of the pool counts
 too, as that caller's requests reach them: allowlisted seats, and API-key
 accounts that are neither paused nor cooling. `eligibleAccounts` is the total

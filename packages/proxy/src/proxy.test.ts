@@ -1756,6 +1756,7 @@ describe("pool pin parser compatibility", () => {
 			enabled: true,
 			allowlistedAccountUuids: ["first-uuid", "second-uuid"],
 			callerWeeklyMaxUsage: {},
+			ownerDevicesByEmail: {},
 			orderedCallers: [],
 		});
 		const pins = new Map([
