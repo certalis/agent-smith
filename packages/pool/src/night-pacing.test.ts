@@ -352,6 +352,29 @@ describe("getProviderCallerStatus for a paced caller", () => {
 		});
 	});
 
+	it("leaves an owner-only seat out of a budget the caller cannot spend", () => {
+		const ownedBy = (device: string) => ({
+			...pool,
+			ownerDevicesByEmail: { "owner@example.test": [device] },
+		});
+		const statusWhenOwnedBy = (device: string) =>
+			statusAt(
+				saturdayNight,
+				[seat("a", 0.3)],
+				"box",
+				ownedBy(device),
+				"owner@example.test",
+			);
+		expect(statusWhenOwnedBy("laptop")).toMatchObject({
+			servableSeats: 0,
+			nightBudget: { night: true, seatsCostEq: 0 },
+		});
+		expect(statusWhenOwnedBy("box").nightBudget?.seatsCostEq).toBeCloseTo(
+			50 * 2,
+			6,
+		);
+	});
+
 	it("stops a seat's night headroom at the pool's weekly cap", () => {
 		expect(
 			statusAt(saturdayNight, [seat("a", 0.3)], "box", {
