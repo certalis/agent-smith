@@ -116,7 +116,8 @@ the night runs every day, and a holiday counts as a working day.
 The device's pool status also reports `nightBudget`, what it may still spend
 tonight in cost-equivalent USD
 ([caller pool capacity](api-http.md#caller-pool-capacity)): for each pooled
-seat, the points left under the night target priced at that seat's own
+seat, the points left under both its night target and its weekly cap
+(`weekly_max_usage`, or its `weekly_max_usage_by_email` entry), priced at its own
 recorded cost per weekly point in the current window. API-key credit is not
 counted yet. A seat with under five points of recorded use is priced at
 the median of the other seats. Use made outside this proxy raises a seat's

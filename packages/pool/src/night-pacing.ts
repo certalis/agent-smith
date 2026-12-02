@@ -15,7 +15,12 @@ const MIN_OWN_RATE_POINTS = 5;
 
 type Night = { pacing: NightPacingSettings; endAt: number };
 
-type NightWeeklyWindow = { startAt: number; target: number; used: number };
+type NightWeeklyWindow = {
+	bucket: string;
+	startAt: number;
+	target: number;
+	used: number;
+};
 
 export function callerNightPacing(
 	pool: ProviderPoolSettings,
@@ -85,6 +90,7 @@ function nightWeeklyWindows(
 				: window.resetAt;
 			return [
 				{
+					bucket,
 					startAt: resetAt - WEEKLY_WINDOW_MS,
 					target: nightWeeklyTarget(pacing, resetAt, now),
 					used: rolled
@@ -128,10 +134,11 @@ function median(values: number[]): number {
 }
 
 /**
- * What the seats may still spend under the caller's night target, in recorded
- * cost-equivalent. A seat's cost per weekly point is its recorded cost in the
- * window over its weekly use. Use made outside this proxy raises the use but
- * not the recorded cost, so the estimate errs low.
+ * What the seats may still spend under the caller's night target and each
+ * seat's weekly cap, in recorded cost-equivalent. A seat's cost per weekly
+ * point is its recorded cost in the window over its weekly use. Use made
+ * outside this proxy raises the use but not the recorded cost, so the estimate
+ * errs low.
  */
 export function seatsNightCostEq(
 	provider: Provider,
@@ -140,6 +147,7 @@ export function seatsNightCostEq(
 	pacing: NightPacingSettings,
 	now: number,
 	costSince: (accountId: string, since: number) => number,
+	weeklyCap: (account: Account, bucket: string) => number,
 ): number {
 	const endAt = nightEndAt(pacing, now);
 	const headrooms = seats.flatMap((account) => {
@@ -149,20 +157,20 @@ export function seatsNightCostEq(
 		) {
 			return [];
 		}
-		const [binding] = nightWeeklyWindows(
-			provider,
-			account,
-			model,
-			pacing,
-			now,
-		).sort(
-			(left, right) => left.target - left.used - (right.target - right.used),
-		);
+		const [binding] = nightWeeklyWindows(provider, account, model, pacing, now)
+			.map((window) => ({
+				...window,
+				ceiling: Math.min(window.target, weeklyCap(account, window.bucket)),
+			}))
+			.sort(
+				(left, right) =>
+					left.ceiling - left.used - (right.ceiling - right.used),
+			);
 		if (!binding) return [];
 		const usedPoints = binding.used * 100;
 		return [
 			{
-				points: Math.max(0, binding.target - binding.used) * 100,
+				points: Math.max(0, binding.ceiling - binding.used) * 100,
 				costPerPoint:
 					usedPoints >= MIN_OWN_RATE_POINTS
 						? costSince(account.id, binding.startAt) / usedPoints

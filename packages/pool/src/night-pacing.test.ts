@@ -152,6 +152,7 @@ describe("seatsNightCostEq", () => {
 		sinceSeen.push(since);
 		return costs[accountId] ?? 0;
 	};
+	const uncapped = () => 1;
 
 	it("prices each seat's headroom at its own cost per weekly point", () => {
 		sinceSeen.length = 0;
@@ -169,6 +170,7 @@ describe("seatsNightCostEq", () => {
 				NIGHT_PACING_DEFAULTS,
 				saturdayNight,
 				costSince,
+				uncapped,
 			),
 		).toBeCloseTo(50 * 2 + 20 * 0.5 + 78 * 0.5 + 0, 10);
 		expect(new Set(sinceSeen)).toEqual(new Set([windowStart]));
@@ -183,6 +185,7 @@ describe("seatsNightCostEq", () => {
 				NIGHT_PACING_DEFAULTS,
 				saturdayNight,
 				costSince,
+				uncapped,
 			),
 		).toBe(0);
 	});
@@ -197,6 +200,7 @@ describe("seatsNightCostEq", () => {
 				NIGHT_PACING_DEFAULTS,
 				sundayLate,
 				costSince,
+				uncapped,
 			),
 		).toBeCloseTo(20 * 0.5, 10);
 	});
@@ -208,19 +212,25 @@ describe("getProviderCallerStatus for a paced caller", () => {
 		account_uuid: null,
 	});
 
-	function statusAt(now: number, accounts: Account[], callerId = "box") {
+	function statusAt(
+		now: number,
+		accounts: Account[],
+		callerId = "box",
+		settings = pool,
+		email?: string,
+	) {
 		setSystemTime(new Date(now));
 		const ctx = {
 			runtime: runtimeForProvider(
 				{
 					quotaThreshold: 0.98,
-					providerPools: { "claude-code": pool },
+					providerPools: { "claude-code": settings },
 				} as unknown as Parameters<typeof runtimeForProvider>[0],
 				"claude-code",
 			),
 			dbOps: {
 				getAccountsByProvider: () => accounts,
-				getEnrollmentContact: () => undefined,
+				getEnrollmentContact: () => (email ? { email } : undefined),
 				getAccountCostSince: () => 60,
 			},
 			providerRegistry: { getProvider: () => provider },
@@ -262,5 +272,26 @@ describe("getProviderCallerStatus for a paced caller", () => {
 		expect(
 			statusAt(saturdayNight, [seat("a", 0.3), key], "laptop"),
 		).not.toHaveProperty("nightBudget");
+	});
+
+	it("stops a seat's night headroom at its own weekly cap", () => {
+		const status = statusAt(
+			saturdayNight,
+			[seat("a", 0.45)],
+			"box",
+			{ ...pool, weeklyMaxUsageByEmail: { "owner@example.test": 0.5 } },
+			"owner@example.test",
+		);
+		expect(status.servableSeats).toBe(1);
+		expect(status.nightBudget?.seatsCostEq).toBeCloseTo(5 * (60 / 45), 6);
+	});
+
+	it("stops a seat's night headroom at the pool's weekly cap", () => {
+		expect(
+			statusAt(saturdayNight, [seat("a", 0.3)], "box", {
+				...pool,
+				weeklyMaxUsage: 0.6,
+			}).nightBudget?.seatsCostEq,
+		).toBeCloseTo(30 * 2, 6);
 	});
 });

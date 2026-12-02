@@ -46,6 +46,24 @@ export type AccountSelectionOptions = {
 	applyTeamRouting?: boolean;
 };
 
+function quotaCeiling(
+	account: Account,
+	bucket: string,
+	fleetThreshold: number,
+	maxUsage: PoolUsageCap | undefined,
+): number {
+	const accountThreshold =
+		account.switch_threshold === null || account.switch_threshold === undefined
+			? undefined
+			: quotaThresholdFor(account, bucket, fleetThreshold);
+	return maxUsage?.overridesFleetThreshold === true
+		? Math.min(maxUsage.limit, accountThreshold ?? Number.POSITIVE_INFINITY)
+		: Math.min(
+				quotaThresholdFor(account, bucket, fleetThreshold),
+				maxUsage?.limit ?? Number.POSITIVE_INFINITY,
+			);
+}
+
 function isQuotaBlocking(
 	provider: Provider,
 	account: Account,
@@ -56,17 +74,7 @@ function isQuotaBlocking(
 	model: string | undefined,
 	maxUsage: PoolUsageCap | undefined,
 ): boolean {
-	const accountThreshold =
-		account.switch_threshold === null || account.switch_threshold === undefined
-			? undefined
-			: quotaThresholdFor(account, bucket, fleetThreshold);
-	const threshold =
-		maxUsage?.overridesFleetThreshold === true
-			? Math.min(maxUsage.limit, accountThreshold ?? Number.POSITIVE_INFINITY)
-			: Math.min(
-					quotaThresholdFor(account, bucket, fleetThreshold),
-					maxUsage?.limit ?? Number.POSITIVE_INFINITY,
-				);
+	const threshold = quotaCeiling(account, bucket, fleetThreshold, maxUsage);
 	return (
 		(provider.quotaBucketsFor(model)?.includes(bucket) ?? true) &&
 		(maxUsage === undefined
@@ -516,6 +524,13 @@ function callerNightBudget(
 			pacing,
 			now,
 			(accountId, since) => ctx.dbOps.getAccountCostSince(accountId, since),
+			(account, bucket) =>
+				quotaCeiling(
+					account,
+					bucket,
+					ctx.runtime.quotaThreshold,
+					pooledMaxUsage(provider, account, bucket, ctx, now),
+				),
 		),
 	};
 }
