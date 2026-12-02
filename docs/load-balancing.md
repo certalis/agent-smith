@@ -22,7 +22,8 @@ For a request, the proxy:
    spend extra usage;
 3. orders the remaining accounts by configured `priority`, then by the nearest
    applicable weekly reset — an order that does not move with usage, so
-   unpinned traffic stays on its account; and
+   unpinned traffic stays on its account (a night-paced device first takes
+   the seats whose week it should [use up](#night-pacing)); and
 4. hands that ordered list to the compatibility-named `SessionStrategy`, which
    currently only filters unavailable accounts.
 
@@ -102,6 +103,10 @@ the device's `caller_weekly_max_usage` gives way to each seat's night target:
   on the morning the night ends, has a night target of 100%: its leftover
   expires before people could use it. Once it resets, the next window's
   ordinary target applies.
+- Such a seat also comes first: the device's new conversations and its
+  fallback order take the seat with the soonest such reset before every other
+  eligible seat, `priority` included. A seat at its cap stays ineligible, and a
+  conversation already pinned to another seat stays there.
 - The device may start a request on the seat while its weekly use is below
   that target, never below zero and never above the pool's weekly ceiling.
   Every other cap, the 5-hour `max_usage` included, still applies.

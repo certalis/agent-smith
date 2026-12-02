@@ -18,6 +18,7 @@ import {
 	nightPacingBlock,
 	pacedNight,
 	seatsNightCostEq,
+	useUpResetAt,
 } from "../night-pacing";
 import type { PoolContext, ResolvedPoolContext } from "../pool-context";
 import { isAllowlisted, type TeamRoutingRequest } from "../seat-router";
@@ -668,13 +669,28 @@ export function getOrderedAccounts(
 						meta.model,
 						callerId,
 					);
-	const prioritized = [...candidates].sort((left, right) => {
-		const priority = (left.priority ?? 0) - (right.priority ?? 0);
-		return priority !== 0
-			? priority
-			: soonestWeeklyReset(ctx.provider, left, now) -
-					soonestWeeklyReset(ctx.provider, right, now);
-	});
+	const useUpResets = new Map(
+		candidates.map((account) => [
+			account.id,
+			useUpResetAt(
+				ctx.provider,
+				account,
+				meta.model,
+				ctx.runtime.pool,
+				now,
+				callerId,
+			),
+		]),
+	);
+	const useUpAt = (account: Account) =>
+		useUpResets.get(account.id) ?? Number.POSITIVE_INFINITY;
+	const prioritized = [...candidates].sort(
+		(left, right) =>
+			useUpAt(left) - useUpAt(right) ||
+			(left.priority ?? 0) - (right.priority ?? 0) ||
+			soonestWeeklyReset(ctx.provider, left, now) -
+				soonestWeeklyReset(ctx.provider, right, now),
+	);
 	const ordered = ctx.strategy.select(prioritized, meta);
 	return (
 		(options.applyTeamRouting === false
@@ -685,6 +701,8 @@ export function getOrderedAccounts(
 					ctx.runtime.pool,
 					ctx.provider,
 					ctx.dbOps,
+					now,
+					useUpAt,
 				)) ?? ordered
 	);
 }

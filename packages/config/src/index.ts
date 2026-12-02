@@ -1421,6 +1421,7 @@ export class Config extends EventEmitter {
 }
 
 export {
+	expiresBeforeUseUpTime,
 	NIGHT_PACING_DEFAULTS,
 	type NightPacingFileConfig,
 	type NightPacingSettings,

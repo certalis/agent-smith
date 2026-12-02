@@ -7,8 +7,13 @@ import {
 } from "@agent-smith/config";
 import type { Provider } from "@agent-smith/providers";
 import type { Account } from "@agent-smith/types";
-import { getProviderCallerStatus } from "./handlers/account-selector";
+import {
+	getProviderCallerStatus,
+	selectAccountsForRequest,
+} from "./handlers/account-selector";
 import { nightPacingBlock, seatsNightCostEq } from "./night-pacing";
+import type { ResolvedPoolContext } from "./pool-context";
+import { TeamRouter } from "./seat-router";
 
 afterEach(() => setSystemTime());
 
@@ -303,12 +308,48 @@ describe("getProviderCallerStatus for a paced caller", () => {
 		expect(status.nightBudget?.seatsCostEq).toBeCloseTo(5 * (60 / 45), 6);
 	});
 
-	it("counts a window expiring before 10:00 up to its weekly cap", () => {
+	describe("with a window expiring before 10:00", () => {
 		const thursdayEight = at("2026-12-03T07:00:00Z");
-		expect(
-			statusAt(wednesdayNight, [seat("a", 0.45, undefined, thursdayEight)])
-				.nightBudget?.seatsCostEq,
-		).toBeCloseTo((95 - 45) * (60 / 45), 6);
+
+		it("serves it up to its weekly cap and counts that room", () => {
+			const nearlySpent = statusAt(wednesdayNight, [
+				seat("a", 0.9, undefined, thursdayEight),
+			]);
+			expect(nearlySpent.servableSeats).toBe(1);
+			expect(nearlySpent.nightBudget?.seatsCostEq).toBeCloseTo(
+				5 * (60 / 90),
+				6,
+			);
+			expect(
+				statusAt(wednesdayNight, [seat("a", 0.45, undefined, thursdayEight)])
+					.nightBudget?.seatsCostEq,
+			).toBeCloseTo((95 - 45) * (60 / 45), 6);
+			expect(
+				statusAt(wednesdayNight, [seat("a", 0.95, undefined, thursdayEight)])
+					.servableSeats,
+			).toBe(0);
+		});
+
+		it("paces it as usual once it resets after the cutoff", () => {
+			expect(
+				statusAt(wednesdayNight, [
+					seat("a", 0.9, undefined, at("2026-12-03T10:00:00Z")),
+				]).servableSeats,
+			).toBe(0);
+			expect(
+				statusAt(
+					wednesdayNight,
+					[seat("a", 0.9, undefined, thursdayEight)],
+					"box",
+					{
+						...pool,
+						callerNightPacing: {
+							box: { ...NIGHT_PACING_DEFAULTS, useUpBefore: "07:30" },
+						},
+					},
+				).servableSeats,
+			).toBe(0);
+		});
 	});
 
 	it("stops a seat's night headroom at the pool's weekly cap", () => {
@@ -318,5 +359,94 @@ describe("getProviderCallerStatus for a paced caller", () => {
 				weeklyMaxUsage: 0.6,
 			}).nightBudget?.seatsCostEq,
 		).toBeCloseTo(30 * 2, 6);
+	});
+});
+
+describe("selectAccountsForRequest for a paced caller", () => {
+	const thursdayEight = at("2026-12-03T07:00:00Z");
+	const inFourDays = at("2026-12-06T22:00:00Z");
+	const fiveHourOpen = at("2026-12-03T00:00:00Z");
+	const steady = seat("steady", 0.1, undefined, inFourDays);
+	const expiring = (weekly: number, resetAt = thursdayEight) => ({
+		...seat("expiring", weekly, fiveHourOpen, resetAt),
+		priority: 1,
+	});
+
+	function pick(
+		now: number,
+		accounts: Account[],
+		sessionId: string | null = "run",
+		router = new TeamRouter(),
+	) {
+		setSystemTime(new Date(now));
+		const ctx = {
+			providerName: "claude-code",
+			provider,
+			runtime: runtimeForProvider(
+				{
+					quotaThreshold: 0.98,
+					providerPools: {
+						"claude-code": {
+							...pool,
+							allowlistedAccountUuids: accounts.map((account) => account.name),
+						},
+					},
+				} as unknown as Parameters<typeof runtimeForProvider>[0],
+				"claude-code",
+			),
+			strategy: { select: (seats: Account[]) => seats },
+			dbOps: {
+				getAvailableAccountsByProvider: () => accounts,
+				getEnrollmentContact: () => undefined,
+				countConversationPinsByAccount: () => new Map(),
+				deleteExpiredConversationPins: () => undefined,
+				getConversationPin: () => null,
+				upsertConversationPin: () => undefined,
+			},
+			teamRouter: router,
+		} as unknown as ResolvedPoolContext;
+		return selectAccountsForRequest(
+			{ id: "run", method: "POST", path: "/v1/messages", timestamp: now },
+			ctx,
+			{
+				body: null,
+				callerId: "box",
+				contentType: null,
+				model: undefined,
+				pinBucket: "unified7d",
+				provider: "claude-code",
+				sessionId,
+			},
+		).map((account) => account.name);
+	}
+
+	it.each([
+		["a new conversation", "run"],
+		["a request without a session", null],
+	])("puts a week resetting at 08:00 before every other seat for %s", (_, sessionId) => {
+		expect(pick(wednesdayNight, [steady, expiring(0.45)], sessionId)).toEqual([
+			"expiring",
+			"steady",
+		]);
+	});
+
+	it("uses up the soonest of two expiring weeks first", () => {
+		const eight = seat("eight", 0.5, undefined, thursdayEight);
+		const three = seat("three", 0.5, fiveHourOpen, at("2026-12-03T02:00:00Z"));
+		expect(pick(wednesdayNight, [eight, three])).toEqual(["three", "eight"]);
+	});
+
+	it("skips an expiring week at its weekly cap", () => {
+		expect(pick(wednesdayNight, [steady, expiring(0.95)])).toEqual(["steady"]);
+	});
+
+	it("keeps today's order by day and a conversation already pinned", () => {
+		const router = new TeamRouter();
+		expect(
+			pick(wednesdayNoon, [steady, expiring(0.45)], "run", router),
+		).toEqual(["steady", "expiring"]);
+		expect(
+			pick(wednesdayNight, [steady, expiring(0.45)], "run", router),
+		).toEqual(["steady", "expiring"]);
 	});
 });

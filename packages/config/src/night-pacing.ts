@@ -197,7 +197,7 @@ function workingMsBetween(
 }
 
 /** Whether the window resets, at night, before `useUpBefore` on the morning the night ends. */
-function expiresBeforeUseUpTime(
+export function expiresBeforeUseUpTime(
 	pacing: NightPacingSettings,
 	resetAt: number,
 	now: number,

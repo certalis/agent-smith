@@ -1,5 +1,6 @@
 import type { ProviderCapacityBlock } from "@agent-smith/capacity";
 import {
+	expiresBeforeUseUpTime,
 	type NightPacingSettings,
 	nightEndAt,
 	nightWeeklyTarget,
@@ -15,12 +16,13 @@ const MIN_OWN_RATE_POINTS = 5;
 
 type Night = { pacing: NightPacingSettings; endAt: number };
 
-type NightWeeklyWindow = {
+type WeeklyWindow = {
 	bucket: string;
-	startAt: number;
-	target: number;
+	resetAt: number;
 	used: number;
 };
+
+type NightWeeklyWindow = WeeklyWindow & { target: number };
 
 export function callerNightPacing(
 	pool: ProviderPoolSettings,
@@ -66,13 +68,12 @@ function startsWindowIntoMorning(
 }
 
 /** A weekly window whose reset passed unread rolled on by whole weeks, unused. */
-function nightWeeklyWindows(
+function weeklyWindows(
 	provider: Provider,
 	account: Account,
 	model: string | undefined,
-	pacing: NightPacingSettings,
 	now: number,
-): NightWeeklyWindow[] {
+): WeeklyWindow[] {
 	return Object.entries(account.quota_state?.windows ?? {}).flatMap(
 		([bucket, window]) => {
 			if (
@@ -91,8 +92,7 @@ function nightWeeklyWindows(
 			return [
 				{
 					bucket,
-					startAt: resetAt - WEEKLY_WINDOW_MS,
-					target: nightWeeklyTarget(pacing, resetAt, now),
+					resetAt,
 					used: rolled
 						? 0
 						: window.status === "rejected"
@@ -101,6 +101,41 @@ function nightWeeklyWindows(
 				},
 			];
 		},
+	);
+}
+
+function nightWeeklyWindows(
+	provider: Provider,
+	account: Account,
+	model: string | undefined,
+	pacing: NightPacingSettings,
+	now: number,
+): NightWeeklyWindow[] {
+	return weeklyWindows(provider, account, model, now).map((window) => ({
+		...window,
+		target: nightWeeklyTarget(pacing, window.resetAt, now),
+	}));
+}
+
+/**
+ * The soonest reset among the seat's weekly windows whose leftover the paced
+ * caller should use up tonight, or infinity when it has none.
+ */
+export function useUpResetAt(
+	provider: Provider,
+	account: Account,
+	model: string | undefined,
+	pool: ProviderPoolSettings,
+	now: number,
+	callerId: string | undefined,
+): number {
+	const night = pacedNight(pool, account, now, callerId);
+	if (!night) return Number.POSITIVE_INFINITY;
+	return Math.min(
+		...weeklyWindows(provider, account, model, now).flatMap(({ resetAt }) =>
+			expiresBeforeUseUpTime(night.pacing, resetAt, now) ? [resetAt] : [],
+		),
+		Number.POSITIVE_INFINITY,
 	);
 }
 
@@ -173,7 +208,8 @@ export function seatsNightCostEq(
 				points: Math.max(0, binding.ceiling - binding.used) * 100,
 				costPerPoint:
 					usedPoints >= MIN_OWN_RATE_POINTS
-						? costSince(account.id, binding.startAt) / usedPoints
+						? costSince(account.id, binding.resetAt - WEEKLY_WINDOW_MS) /
+							usedPoints
 						: null,
 			},
 		];

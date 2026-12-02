@@ -100,6 +100,16 @@ export function isAllowlisted(
 	);
 }
 
+function soonestToUseUp(
+	accounts: Account[],
+	useUpResetAt: (account: Account) => number,
+): Account[] {
+	const soonest = Math.min(...accounts.map(useUpResetAt));
+	return soonest === Number.POSITIVE_INFINITY
+		? accounts
+		: accounts.filter((account) => useUpResetAt(account) === soonest);
+}
+
 /**
  * Seat ordering and conversation pins for team routing. It intentionally knows nothing
  * about provider HTTP details or database SQL.
@@ -113,6 +123,7 @@ export class TeamRouter {
 	>();
 	private readonly cleanedLookups = new WeakSet<object>();
 
+	/** `useUpResetAt` gives the reset of quota the caller should use up first; pins still hold. */
 	order(
 		accounts: Account[],
 		request: TeamRoutingRequest | undefined,
@@ -120,6 +131,7 @@ export class TeamRouter {
 		provider: Provider,
 		store?: ConversationPinStore,
 		now: number = Date.now(),
+		useUpResetAt: (account: Account) => number = () => Number.POSITIVE_INFINITY,
 	): Account[] {
 		if (!config.enabled || !request) return accounts;
 		this.removeExpiredPinsOnce(request, now, store);
@@ -149,7 +161,7 @@ export class TeamRouter {
 		if (!config.distributionEnabled || !key) return eligible;
 
 		const selected = this.leastUsedPriorityAccount(
-			eligible,
+			soonestToUseUp(eligible, useUpResetAt),
 			compareSeatUsage(
 				provider,
 				request.model,
