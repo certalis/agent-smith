@@ -3,7 +3,7 @@ import type {
 	ProviderNightBudget,
 	ProviderStatus,
 } from "@agent-smith/capacity";
-import { nightEndAt } from "@agent-smith/config";
+import { callerWeeklyCap, nightEndAt } from "@agent-smith/config";
 import type { Provider } from "@agent-smith/providers";
 import {
 	type Account,
@@ -130,10 +130,8 @@ function pooledMaxUsage(
 		ctx,
 	);
 	const callerOverride =
-		callerId &&
-		Object.hasOwn(teamRouting.callerWeeklyMaxUsage, callerId) &&
-		!pacedNight(teamRouting, account, now, callerId)
-			? teamRouting.callerWeeklyMaxUsage[callerId]
+		callerId && !pacedNight(teamRouting, account, now, callerId)
+			? callerWeeklyCap(teamRouting.callerWeeklyMaxUsage, callerId)
 			: undefined;
 	return {
 		limit: Math.min(

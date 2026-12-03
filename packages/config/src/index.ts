@@ -69,7 +69,7 @@ export interface ProviderPoolSettings {
 	maxUsageByEmail: Record<string, number>;
 	weeklyMaxUsage: number;
 	weeklyMaxUsageByEmail: Record<string, number>;
-	callerWeeklyMaxUsage: Record<string, number>;
+	callerWeeklyMaxUsage: CallerWeeklyCaps;
 	callerNightPacing: Record<string, NightPacingSettings>;
 	ownerDevicesByEmail: Record<string, string[]>;
 	admissionCap: number;
@@ -80,6 +80,9 @@ export interface ProviderPoolSettings {
 	blockWhenAllFull: boolean;
 }
 
+/** Device name → weekly ceiling, or the name of another device whose ceiling it shares. */
+export type CallerWeeklyCaps = Record<string, number | string>;
+
 export type TeamRoutingFileConfig = {
 	enabled?: boolean;
 	distribution_enabled?: boolean;
@@ -89,7 +92,7 @@ export type TeamRoutingFileConfig = {
 	max_usage_by_email?: Record<string, number>;
 	weekly_max_usage?: number;
 	weekly_max_usage_by_email?: Record<string, number>;
-	caller_weekly_max_usage?: Record<string, number>;
+	caller_weekly_max_usage?: CallerWeeklyCaps;
 	owner_devices_by_email?: Record<string, string[]>;
 	caller_provider_fallback?: Record<string, "ordered">;
 	admission_cap?: number;
@@ -148,7 +151,7 @@ export type ProviderPoolFileConfig = {
 	max_usage_by_email?: Record<string, number>;
 	weekly_max_usage?: number;
 	weekly_max_usage_by_email?: Record<string, number>;
-	caller_weekly_max_usage?: Record<string, number>;
+	caller_weekly_max_usage?: CallerWeeklyCaps;
 	caller_night_pacing?: Record<string, NightPacingFileConfig>;
 	owner_devices_by_email?: Record<string, string[]>;
 	admission?: { cap?: number; queue_limit?: number; wait_ms?: number };
@@ -206,6 +209,27 @@ const PROVIDER_NAME_PATTERN = /^[a-z][a-z0-9-]{0,63}$/;
 const POOL_SSH_HOST_PATTERN = /^\w[\w.-]{0,127}(@\w[\w.-]{0,127})?$/;
 const CALLER_ID_PATTERN = /^[-a-zA-Z0-9_]{1,64}$/;
 const MAX_CALLERS = 128;
+
+const isCallerWeeklyCap = (cap: unknown): cap is number =>
+	isFiniteNumber(cap) && cap > 0 && cap <= 0.95;
+
+// The named device must hold a number itself: one hop, so no chain or cycle.
+const sharesACallerCap = (caps: Record<string, unknown>, cap: unknown) =>
+	typeof cap === "string" &&
+	Object.hasOwn(caps, cap) &&
+	isCallerWeeklyCap(caps[cap]);
+
+/** A device sharing another's ceiling takes its number, not its night pacing. */
+export function callerWeeklyCap(
+	caps: CallerWeeklyCaps,
+	callerId: string,
+): number | undefined {
+	if (!Object.hasOwn(caps, callerId)) return undefined;
+	const cap = caps[callerId];
+	const shared =
+		typeof cap === "string" && Object.hasOwn(caps, cap) ? caps[cap] : cap;
+	return typeof shared === "number" ? shared : undefined;
+}
 
 export const POOL_DEFAULTS: ProviderPoolSettings = {
 	enabled: false,
@@ -680,21 +704,19 @@ function sanitizeTeamRouting(
 	if (weeklyMaxUsageByEmail)
 		result.weekly_max_usage_by_email = weeklyMaxUsageByEmail;
 	if (isRecord(value.caller_weekly_max_usage)) {
-		const entries = Object.entries(value.caller_weekly_max_usage);
+		const caps = value.caller_weekly_max_usage;
+		const entries = Object.entries(caps);
 		if (
 			entries.length <= MAX_CALLERS &&
 			entries.every(
 				([caller, cap]) =>
 					CALLER_ID_PATTERN.test(caller) &&
-					isFiniteNumber(cap) &&
-					cap > 0 &&
-					cap <= 0.95,
+					(isCallerWeeklyCap(cap) || sharesACallerCap(caps, cap)),
 			)
 		) {
-			result.caller_weekly_max_usage = Object.fromEntries(entries) as Record<
-				string,
-				number
-			>;
+			result.caller_weekly_max_usage = Object.fromEntries(
+				entries,
+			) as CallerWeeklyCaps;
 		}
 	}
 	const ownerDevicesByEmail = sanitizeOwnerDevicesByEmail(
