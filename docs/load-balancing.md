@@ -81,7 +81,9 @@ seat once its 5-hour window reaches 50%. A value above `max_usage` changes
 nothing. Weekly windows use `weekly_max_usage` (default `0.95`)
 unless `weekly_max_usage_by_email` sets an explicit ceiling for one account.
 `caller_weekly_max_usage` remains an additional, lower ceiling for one named
-authenticated device.
+authenticated device. A device's entry may name another device instead of a
+number, `{"box": 0.7, "box-floor": "box"}`, to share that device's ceiling as
+it changes; it shares the number only, never the other device's night pacing.
 For example, Alice at `0.70` skips a seat at 70% weekly use while an
 unconfigured caller may still use that seat through 95%; a lower account cap
 still applies to both. These are eligibility rules, not separate spend counters.
