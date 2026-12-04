@@ -218,6 +218,71 @@ describe("UsageWorkerController", () => {
 		);
 	});
 
+	it("drops whole requests over its byte cap until the worker drains what it holds", () => {
+		const workers: FakeWorker[] = [];
+		const logger = new TestLogger();
+		const controller = new UsageWorkerController({
+			createWorker() {
+				const worker = new FakeWorker();
+				workers.push(worker);
+				return worker;
+			},
+			readyTimeoutMs: 10_000,
+			ackTimeoutMs: 10_000,
+			shutdownDelayMs: 0,
+			maxHeldBytes: 3_000,
+			logger,
+		});
+		controllers.push(controller);
+		const startOf = (requestId: string): StartMessage => ({
+			...createStartMessage(),
+			requestId,
+			requestBody: "x".repeat(1_500),
+		});
+		const chunkOf = (requestId: string) => ({
+			type: "chunk" as const,
+			requestId,
+			data: new Uint8Array(10),
+		});
+
+		controller.postMessage(startOf("kept"));
+		controller.postMessage(startOf("dropped"));
+		controller.postMessage(chunkOf("dropped"));
+		controller.postMessage({
+			type: "end",
+			requestId: "dropped",
+			success: true,
+		});
+		controller.postMessage(chunkOf("kept"));
+		workers[0]?.emitMessage({ type: "ready" });
+
+		const sent = () =>
+			(workers[0]?.postedMessages ?? []) as {
+				type: string;
+				requestId: string;
+				messageId: string;
+			}[];
+		expect(sent().map(({ type, requestId }) => [type, requestId])).toEqual([
+			["start", "kept"],
+			["chunk", "kept"],
+		]);
+		expect(logger.warnings).toHaveLength(1);
+
+		for (const { messageId, type } of sent()) {
+			workers[0]?.emitMessage({
+				type: "ack",
+				messageId,
+				acknowledgedType: type as "start" | "chunk",
+			});
+		}
+		controller.postMessage(startOf("after"));
+
+		expect(sent().at(-1)).toMatchObject({ type: "start", requestId: "after" });
+		expect(logger.warnings.at(-1)).toBe(
+			"Dropped the usage of 1 requests while usage worker messages were over their byte cap",
+		);
+	});
+
 	it("restarts the worker after worker errors and message errors", async () => {
 		const workers: FakeWorker[] = [];
 		const logger = new TestLogger();

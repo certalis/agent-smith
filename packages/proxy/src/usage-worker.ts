@@ -44,6 +44,7 @@ interface UsageWorkerControllerOptions {
 	readyTimeoutMs?: number;
 	ackTimeoutMs?: number;
 	shutdownDelayMs?: number;
+	maxHeldBytes?: number;
 	logger?: UsageWorkerLogger;
 }
 
@@ -65,6 +66,23 @@ const DEFAULT_ACK_TIMEOUT_MS = Number(
 		TIME_CONSTANTS.RETRY_DELAY_DEFAULT * 5,
 );
 const DEFAULT_SHUTDOWN_DELAY_MS = 100;
+const DEFAULT_MAX_HELD_BYTES =
+	Number(process.env.AGENT_SMITH_USAGE_WORKER_MAX_HELD_MB || 256) * 1024 * 1024;
+const MESSAGE_OVERHEAD_BYTES = 1024;
+
+/** Roughly what a message keeps alive until the worker acknowledges it: its bodies dominate. */
+function heldBytesOf(message: IncomingWorkerMessage): number {
+	switch (message.type) {
+		case "start":
+			return MESSAGE_OVERHEAD_BYTES + (message.requestBody?.length ?? 0);
+		case "chunk":
+			return MESSAGE_OVERHEAD_BYTES + message.data.byteLength;
+		case "end":
+			return MESSAGE_OVERHEAD_BYTES + (message.responseBody?.length ?? 0);
+		default:
+			return MESSAGE_OVERHEAD_BYTES;
+	}
+}
 
 function noop(): void {}
 
@@ -146,6 +164,7 @@ export class UsageWorkerController implements UsageWorkerTransport {
 	private readonly readyTimeoutMs: number;
 	private readonly ackTimeoutMs: number;
 	private readonly shutdownDelayMs: number;
+	private readonly maxHeldBytes: number;
 	private readonly logger: UsageWorkerLogger;
 	private worker: WorkerLike | null = null;
 	private ready = false;
@@ -155,6 +174,10 @@ export class UsageWorkerController implements UsageWorkerTransport {
 	private shutdownTimer: ReturnType<typeof setTimeout> | null = null;
 	private readonly queuedMessages: DecoratedIncomingWorkerMessage[] = [];
 	private readonly pendingAcks = new Map<string, PendingAck>();
+	/** Bytes held by `queuedMessages` and `pendingAcks` together. */
+	private heldBytes = 0;
+	private readonly droppedRequestIds = new Set<string>();
+	private droppedRequests = 0;
 	private shutdownPromise: Promise<void> | null = null;
 	private resolveShutdown: (() => void) | null = null;
 	private rejectShutdown: ((error: Error) => void) | null = null;
@@ -166,6 +189,7 @@ export class UsageWorkerController implements UsageWorkerTransport {
 		this.readyTimeoutMs = options.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS;
 		this.ackTimeoutMs = options.ackTimeoutMs ?? DEFAULT_ACK_TIMEOUT_MS;
 		this.shutdownDelayMs = options.shutdownDelayMs ?? DEFAULT_SHUTDOWN_DELAY_MS;
+		this.maxHeldBytes = options.maxHeldBytes ?? DEFAULT_MAX_HELD_BYTES;
 		this.logger = options.logger ?? createDefaultLogger();
 		this.startWorker();
 	}
@@ -178,17 +202,80 @@ export class UsageWorkerController implements UsageWorkerTransport {
 			return;
 		}
 
+		if (!this.admit(message)) {
+			return;
+		}
+
 		const decoratedMessage: DecoratedIncomingWorkerMessage = {
 			...message,
 			messageId: crypto.randomUUID(),
 		};
 
 		if (!this.ready || !this.worker) {
-			this.queuedMessages.push(decoratedMessage);
+			this.queue(decoratedMessage);
 			return;
 		}
 
 		this.sendMessage(decoratedMessage);
+	}
+
+	/**
+	 * Over the byte cap, drops whole requests at their start, so a worker that
+	 * cannot keep up costs usage rows instead of the process's memory. A
+	 * request already admitted keeps all its messages.
+	 */
+	private admit(message: IncomingWorkerMessage): boolean {
+		if (message.type === "shutdown") {
+			return true;
+		}
+		if (this.droppedRequestIds.has(message.requestId)) {
+			if (message.type === "end") {
+				this.droppedRequestIds.delete(message.requestId);
+			}
+			return false;
+		}
+		if (message.type !== "start") {
+			return true;
+		}
+		if (this.heldBytes + heldBytesOf(message) > this.maxHeldBytes) {
+			if (this.droppedRequests === 0) {
+				this.logger.warn(
+					`Usage worker messages hold ${this.heldBytes} bytes, over the ${this.maxHeldBytes}-byte cap; dropping new requests' usage until the worker catches up`,
+				);
+			}
+			this.droppedRequests += 1;
+			this.droppedRequestIds.add(message.requestId);
+			return false;
+		}
+		if (this.droppedRequests > 0) {
+			this.logger.warn(
+				`Dropped the usage of ${this.droppedRequests} requests while usage worker messages were over their byte cap`,
+			);
+			this.droppedRequests = 0;
+		}
+		return true;
+	}
+
+	private queue(message: DecoratedIncomingWorkerMessage): void {
+		this.queuedMessages.push(message);
+		this.heldBytes += heldBytesOf(message);
+	}
+
+	private forgetQueuedMessages(): void {
+		for (const message of this.queuedMessages) {
+			this.heldBytes -= heldBytesOf(message);
+		}
+		this.queuedMessages.length = 0;
+	}
+
+	private forgetPendingAck(messageId: string): void {
+		const pending = this.pendingAcks.get(messageId);
+		if (!pending) {
+			return;
+		}
+		clearTimeout(pending.timer);
+		this.heldBytes -= heldBytesOf(pending.message);
+		this.pendingAcks.delete(messageId);
 	}
 
 	isShuttingDown(): boolean {
@@ -221,7 +308,7 @@ export class UsageWorkerController implements UsageWorkerTransport {
 		this.ready = false;
 		this.clearReadyTimer();
 		this.clearPendingAcks();
-		this.queuedMessages.length = 0;
+		this.forgetQueuedMessages();
 
 		const worker = this.worker;
 		if (!worker) {
@@ -272,7 +359,7 @@ export class UsageWorkerController implements UsageWorkerTransport {
 		this.ready = false;
 		this.clearReadyTimer();
 		this.clearPendingAcks();
-		this.queuedMessages.length = 0;
+		this.forgetQueuedMessages();
 		if (this.shutdownTimer) {
 			clearTimeout(this.shutdownTimer);
 			this.shutdownTimer = null;
@@ -371,10 +458,9 @@ export class UsageWorkerController implements UsageWorkerTransport {
 	}
 
 	private clearPendingAcks(): void {
-		for (const pending of this.pendingAcks.values()) {
-			clearTimeout(pending.timer);
+		for (const messageId of Array.from(this.pendingAcks.keys())) {
+			this.forgetPendingAck(messageId);
 		}
-		this.pendingAcks.clear();
 	}
 
 	private handleWorkerMessage(message: unknown): void {
@@ -408,13 +494,7 @@ export class UsageWorkerController implements UsageWorkerTransport {
 		}
 
 		if (isAckMessage(message)) {
-			const pendingAck = this.pendingAcks.get(message.messageId);
-			if (!pendingAck) {
-				return;
-			}
-
-			clearTimeout(pendingAck.timer);
-			this.pendingAcks.delete(message.messageId);
+			this.forgetPendingAck(message.messageId);
 			return;
 		}
 
@@ -426,10 +506,8 @@ export class UsageWorkerController implements UsageWorkerTransport {
 			return;
 		}
 
-		const queuedMessages = this.queuedMessages.splice(
-			0,
-			this.queuedMessages.length,
-		);
+		const queuedMessages = this.queuedMessages.slice();
+		this.forgetQueuedMessages();
 		for (const message of queuedMessages) {
 			this.sendMessage(message);
 		}
@@ -437,7 +515,7 @@ export class UsageWorkerController implements UsageWorkerTransport {
 
 	private sendMessage(message: DecoratedIncomingWorkerMessage): void {
 		if (!this.worker) {
-			this.queuedMessages.push(message);
+			this.queue(message);
 			return;
 		}
 
@@ -454,12 +532,11 @@ export class UsageWorkerController implements UsageWorkerTransport {
 		}
 
 		const timer = setTimeout(() => {
-			const pendingAck = this.pendingAcks.get(message.messageId);
-			if (!pendingAck) {
+			if (!this.pendingAcks.has(message.messageId)) {
 				return;
 			}
 
-			this.pendingAcks.delete(message.messageId);
+			this.forgetPendingAck(message.messageId);
 			this.logger.warn(
 				"Usage worker became unresponsive while waiting for an acknowledgement; restarting it",
 			);
@@ -471,6 +548,7 @@ export class UsageWorkerController implements UsageWorkerTransport {
 			message,
 			timer,
 		});
+		this.heldBytes += heldBytesOf(message);
 	}
 
 	private restartWorker(): void {
