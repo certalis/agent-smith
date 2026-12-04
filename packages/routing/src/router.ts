@@ -442,7 +442,9 @@ export async function getCallerPoolStatus(input: {
 				: null,
 		holdSeconds: input.holdSeconds,
 		admissionWaitMs: statuses[0]?.admissionWaitMs ?? 0,
-		nightBudget: callerNightBudget(statuses, Date.now()),
+		...(input.route.readNightBudget && {
+			nightBudget: callerNightBudget(statuses, Date.now()),
+		}),
 	};
 }
 

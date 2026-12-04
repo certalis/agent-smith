@@ -45,8 +45,9 @@ export function addPerformanceIndexes(db: Database): void {
 	log.info("Added index: idx_accounts_paused");
 
 	// 5. Index on requests(account_used, timestamp, cost_usd) for per-account analytics.
-	// Carrying cost_usd lets pool status sum a seat's weekly cost on every probe
-	// from the index alone, instead of one table read per request of the week.
+	// Carrying cost_usd lets a pool status read that asks for the night budget sum
+	// each seat's weekly cost from the index alone, instead of one table read per
+	// request of the week, which blocks the server on a cold cache.
 	db.run(`
 		CREATE INDEX IF NOT EXISTS idx_requests_account_timestamp_cost
 		ON requests(account_used, timestamp DESC, cost_usd)

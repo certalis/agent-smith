@@ -120,6 +120,7 @@ describe("getCallerPoolStatus", () => {
 					callerId,
 					{ ...ctx, runtime: runtimeForProvider(ctx.runtime, provider.name) },
 					request.apiKeyAccounts,
+					request.readNightBudget === true,
 				),
 		})) as unknown as RoutedProvider[];
 		return getCallerPoolStatus({
@@ -150,7 +151,6 @@ describe("getCallerPoolStatus", () => {
 			retryAtMs: null,
 			holdSeconds: 0,
 			admissionWaitMs: 1000,
-			nightBudget: null,
 		});
 	});
 

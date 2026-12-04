@@ -67,6 +67,7 @@ export interface APIContext {
 		pool: ProviderWire,
 		model: string | undefined,
 		callerId: string,
+		readNightBudget: boolean,
 	) => CallerPoolStatus | null | Promise<CallerPoolStatus | null>;
 	callerForDeviceKey?: (key: string | null) => string | undefined;
 	getAccountAccessToken?: (account: Account) => Promise<string>;

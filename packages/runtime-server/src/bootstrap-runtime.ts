@@ -292,7 +292,7 @@ export function bootstrapRuntime(
 				admissionWaitMs: status.admissionWaitMs,
 			};
 		},
-		getCallerPoolStatus: async (pool, model, callerId) => {
+		getCallerPoolStatus: async (pool, model, callerId, readNightBudget) => {
 			const members = providerRegistry.poolCapacityMembers(pool, model);
 			const url = new URL(`http://localhost/v1/pool/${pool}/`);
 			const providers = members.map(({ provider }) => {
@@ -301,12 +301,15 @@ export function bootstrapRuntime(
 				return supply;
 			});
 			return getCallerPoolStatus({
-				route: createStatusRequest(
-					{ kind: "pool-route", wire: pool },
-					url,
-					model,
-					callerId,
-				),
+				route: {
+					...createStatusRequest(
+						{ kind: "pool-route", wire: pool },
+						url,
+						model,
+						callerId,
+					),
+					readNightBudget,
+				},
 				providers,
 				orderedFallback: hasOrderedProviderFallback(
 					runtimeConfig.routing,

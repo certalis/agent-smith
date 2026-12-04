@@ -492,6 +492,7 @@ export class ProviderSupply implements RoutedProvider {
 				route.callerId,
 				context,
 				route.apiKeyAccounts,
+				route.readNightBudget === true,
 			);
 		}
 		return getPoolStatus(this.name, mapped, context);

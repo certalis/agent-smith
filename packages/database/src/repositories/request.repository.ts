@@ -18,7 +18,7 @@ import { BaseRepository } from "./base.repository";
 
 const log = new Logger("RequestRepository");
 
-/** Pool status runs it for every seat on every probe, so an index must cover it. */
+/** Pool status runs it for every seat when asked for the night budget, so an index must cover it. */
 export const ACCOUNT_COST_SINCE_SQL =
 	"SELECT SUM(cost_usd) AS cost FROM requests WHERE account_used = ? AND timestamp >= ?";
 

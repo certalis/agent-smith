@@ -120,6 +120,10 @@ export default defineScenario({
 			"x-api-key": wireProxyKey,
 			"x-agent-smith-device-key": wireDeviceKey,
 		}),
+		read("caller-night-budget", `${poolPath}&nightBudget=1`, {
+			"x-api-key": wireProxyKey,
+			"x-agent-smith-device-key": wireDeviceKey,
+		}),
 		read("no-caller", poolPath, { "x-api-key": wireProxyKey }),
 		read("unregistered-caller", poolPath, {
 			"x-api-key": wireProxyKey,
@@ -145,8 +149,14 @@ export default defineScenario({
 				retryAtMs: null,
 				holdSeconds: 0,
 				admissionWaitMs: 30000,
-				nightBudget: null,
 			}),
+		},
+		{
+			id: "night-budget-read-on-request-null-without-a-night-policy",
+			type: "client",
+			request: "caller-night-budget",
+			status: 200,
+			jsonPath: { path: "nightBudget", value: null },
 		},
 		{
 			id: "pool-read-needs-a-caller",

@@ -40,8 +40,11 @@ export interface CallerNightBudget {
 /** One registered caller's view of a provider pool; `provider` is the pool's first provider. */
 export interface CallerPoolStatus extends PoolStatus {
 	pool: ProviderWire;
-	/** Null when the caller has no night policy on the pool. */
-	nightBudget: CallerNightBudget | null;
+	/**
+	 * Present only when the read asks for it with `nightBudget=1`, since it sums
+	 * a week of cost per seat; null then when the caller has no night policy on the pool.
+	 */
+	nightBudget?: CallerNightBudget | null;
 }
 
 /**

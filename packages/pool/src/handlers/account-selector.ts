@@ -497,6 +497,7 @@ export function getProviderCallerStatus(
 	callerId: string,
 	ctx: PoolStatusContext,
 	apiKeyAccounts: boolean,
+	readNightBudget: boolean,
 ): ProviderStatus {
 	const strategy = ctx.providerRegistry.getProvider(provider);
 	if (!strategy) throw new Error(`Unknown provider '${provider}'`);
@@ -516,14 +517,9 @@ export function getProviderCallerStatus(
 	const servableSeats = accounts.filter((account) =>
 		isServableNow(strategy, account, model, ctx, now, callerId),
 	).length;
-	const nightBudget = callerNightBudget(
-		strategy,
-		accounts,
-		model,
-		callerId,
-		ctx,
-		now,
-	);
+	const nightBudget = readNightBudget
+		? callerNightBudget(strategy, accounts, model, callerId, ctx, now)
+		: null;
 	return {
 		poolEnabled: config.enabled,
 		servableSeats,

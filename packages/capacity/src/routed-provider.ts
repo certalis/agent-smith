@@ -24,6 +24,8 @@ export type RouteRequest = {
 	seatHint?: string;
 	apiKeyAccounts: boolean;
 	inlineRateLimitRetry: boolean;
+	/** Status reads only: price the caller's night budget, which sums a week of cost per seat. */
+	readNightBudget?: boolean;
 	signal: AbortSignal;
 	beforeAttempt?: () => void;
 };
