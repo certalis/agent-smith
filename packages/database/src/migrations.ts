@@ -133,6 +133,23 @@ function ensureAccountExtensionColumns(db: Database): void {
 	}
 }
 
+/**
+ * The `user_version` a database gets once its linkage backfill has run. The
+ * rows cannot say so themselves: a request without a client session id keeps
+ * a NULL `client_session_id`, which would rerun the full-history pass on every
+ * open.
+ */
+const LINKAGE_BACKFILLED_VERSION = 1;
+
+function backfillRequestLinkageColumnsOnce(db: Database): void {
+	const { user_version } = db.query("PRAGMA user_version").get() as {
+		user_version: number;
+	};
+	if (user_version >= LINKAGE_BACKFILLED_VERSION) return;
+	backfillRequestLinkageColumns(db);
+	db.run(`PRAGMA user_version = ${LINKAGE_BACKFILLED_VERSION}`);
+}
+
 function backfillRequestLinkageColumns(db: Database): void {
 	const missingCount = db
 		.query(
@@ -663,7 +680,7 @@ export function runMigrations(db: Database): void {
 		migrateRequestsTable(db, requestsInfo);
 	}
 	ensureRequestLinkageColumns(db);
-	backfillRequestLinkageColumns(db);
+	backfillRequestLinkageColumnsOnce(db);
 
 	db.run("DROP TABLE IF EXISTS agent_preferences");
 	db.run("DROP TABLE IF EXISTS oauth_sessions");
