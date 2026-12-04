@@ -97,6 +97,7 @@ describe("database schema", () => {
 			db.run(
 				"INSERT INTO request_payloads (id, json) VALUES ('history', '{}')",
 			);
+			db.run("PRAGMA user_version = 0");
 			const query = db.query.bind(db);
 			const guard = spyOn(db, "query").mockImplementation(
 				<Row, Params extends SQLQueryBindings | SQLQueryBindings[]>(
@@ -123,6 +124,24 @@ describe("database schema", () => {
 			} finally {
 				guard.mockRestore();
 			}
+		} finally {
+			db.close();
+		}
+	});
+
+	it("runs the linkage backfill only on the first migration of a database", () => {
+		const db = new Database(":memory:");
+		try {
+			runMigrations(db);
+			db.run(
+				"INSERT INTO requests (id, timestamp, method, path, provider, upstream_path) VALUES ('later', 1, 'POST', '/v1/messages', 'anthropic', '/v1/messages')",
+			);
+
+			runMigrations(db);
+
+			expect(db.query("SELECT response_chain_id FROM requests").get()).toEqual({
+				response_chain_id: null,
+			});
 		} finally {
 			db.close();
 		}

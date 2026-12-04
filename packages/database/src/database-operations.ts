@@ -52,6 +52,15 @@ export type CleanupResult = {
 	removedPayloads: number;
 };
 
+export type DatabaseOpenOptions = {
+	/**
+	 * False for a second connection to a file another connection has already
+	 * migrated: migrations scan the whole request history, which a usage
+	 * worker cannot afford before its ready deadline.
+	 */
+	migrate?: boolean;
+};
+
 const CLEANUP_BATCH_ROWS = 50;
 const WAL_SIZE_LIMIT_BYTES = 64 * 1024 * 1024;
 
@@ -81,7 +90,7 @@ export class DatabaseOperations implements StrategyStore, Disposable {
 	private strategy: StrategyRepository;
 	private stats: StatsRepository;
 
-	constructor(dbPath?: string) {
+	constructor(dbPath?: string, { migrate = true }: DatabaseOpenOptions = {}) {
 		const resolvedPath = dbPath ?? resolveDbPath();
 		this.dbPath = resolvedPath;
 
@@ -99,8 +108,10 @@ export class DatabaseOperations implements StrategyStore, Disposable {
 		// Shrinks the WAL file after each reset, so no blocking TRUNCATE checkpoint is needed while serving.
 		this.db.exec(`PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT_BYTES}`);
 
-		ensureSchema(this.db);
-		runMigrations(this.db);
+		if (migrate) {
+			ensureSchema(this.db);
+			runMigrations(this.db);
+		}
 
 		// Initialize repositories
 		this.accounts = new AccountRepository(this.db);

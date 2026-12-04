@@ -7,6 +7,7 @@ export { analyzeDatabasePerformance } from "./analyze-performance";
 export { AsyncDbWriter } from "./async-writer";
 export {
 	type CleanupResult,
+	type DatabaseOpenOptions,
 	DatabaseOperations,
 } from "./database-operations";
 export { DatabaseFactory } from "./factory";

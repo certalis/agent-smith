@@ -30,6 +30,26 @@ describe("DatabaseOperations", () => {
 		}
 	});
 
+	it("leaves the schema to the connection that migrates when asked not to migrate", () => {
+		const tempDir = mkdtempSync(join(tmpdir(), "agent-smith-db-ops-"));
+		tempDirs.push(tempDir);
+
+		const dbOps = new DatabaseOperations(join(tempDir, "agent-smith.db"), {
+			migrate: false,
+		});
+
+		try {
+			expect(
+				dbOps
+					.getDatabase()
+					.query("SELECT name FROM sqlite_master WHERE type = 'table'")
+					.all(),
+			).toEqual([]);
+		} finally {
+			dbOps.close();
+		}
+	});
+
 	it("removes conversation provider state when its pinned account is deleted", () => {
 		const tempDir = mkdtempSync(join(tmpdir(), "ccflare-db-ops-"));
 		tempDirs.push(tempDir);
