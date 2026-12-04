@@ -14,16 +14,14 @@ export function createCleanupHandler(
 	dbOps: DatabaseOperations,
 	config: Config,
 ) {
-	return (): Response => {
+	return async (): Promise<Response> => {
 		try {
 			const payloadDays = config.getDataRetentionDays();
 			const requestDays = config.getRequestRetentionDays();
 			const payloadMs = payloadDays * 24 * 60 * 60 * 1000;
 			const requestMs = requestDays * 24 * 60 * 60 * 1000;
-			const { removedRequests, removedPayloads } = dbOps.cleanupOldRequests(
-				payloadMs,
-				requestMs,
-			);
+			const { removedRequests, removedPayloads } =
+				await dbOps.cleanupOldRequestsInBatches(payloadMs, requestMs);
 			const cutoffIso = new Date(
 				Date.now() - Math.min(payloadMs, requestMs),
 			).toISOString();
