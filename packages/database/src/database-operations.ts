@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
 import { mkdirSync, statfsSync } from "node:fs";
 import { dirname } from "node:path";
+import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import type { Disposable } from "@agent-smith/core";
 import type {
 	Account,
@@ -46,6 +47,14 @@ export type CompactResult = {
 	requiredBytes: number;
 };
 
+export type CleanupResult = {
+	removedRequests: number;
+	removedPayloads: number;
+};
+
+const CLEANUP_BATCH_ROWS = 50;
+const WAL_SIZE_LIMIT_BYTES = 64 * 1024 * 1024;
+
 function freeDiskBytes(directory: string): number {
 	const { bavail, bsize } = statfsSync(directory);
 	return bavail * bsize;
@@ -87,6 +96,8 @@ export class DatabaseOperations implements StrategyStore, Disposable {
 		this.db.exec("PRAGMA journal_mode = WAL"); // Enable Write-Ahead Logging
 		this.db.exec("PRAGMA busy_timeout = 5000"); // Wait up to 5 seconds before throwing "database is locked"
 		this.db.exec("PRAGMA synchronous = NORMAL"); // Better performance while maintaining safety
+		// Shrinks the WAL file after each reset, so no blocking TRUNCATE checkpoint is needed while serving.
+		this.db.exec(`PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT_BYTES}`);
 
 		ensureSchema(this.db);
 		runMigrations(this.db);
@@ -517,29 +528,75 @@ export class DatabaseOperations implements StrategyStore, Disposable {
 		return this.analytics.getAnalytics(options);
 	}
 
-	// Cleanup operations (payload by age; request metadata by age; plus orphan sweep)
+	/** Deletes every row past its retention without yielding: for startup, before the server listens. */
 	cleanupOldRequests(
 		payloadRetentionMs: number,
 		requestRetentionMs?: number,
-	): {
-		removedRequests: number;
-		removedPayloads: number;
-	} {
-		const now = Date.now();
-		const payloadCutoff = now - payloadRetentionMs;
-		let removedRequests = 0;
-		if (
-			typeof requestRetentionMs === "number" &&
-			Number.isFinite(requestRetentionMs)
-		) {
-			const requestCutoff = now - requestRetentionMs;
-			removedRequests = this.requests.deleteOlderThan(requestCutoff);
+		batchRows = CLEANUP_BATCH_ROWS,
+	): CleanupResult {
+		const total: CleanupResult = { removedRequests: 0, removedPayloads: 0 };
+		for (const batch of this.cleanupBatches(
+			payloadRetentionMs,
+			requestRetentionMs,
+			batchRows,
+		)) {
+			total.removedRequests += batch.removedRequests;
+			total.removedPayloads += batch.removedPayloads;
 		}
-		const removedPayloadsByAge =
-			this.requests.deletePayloadsOlderThan(payloadCutoff);
-		const removedOrphans = this.requests.deleteOrphanedPayloads();
-		const removedPayloads = removedPayloadsByAge + removedOrphans;
-		return { removedRequests, removedPayloads };
+		return total;
+	}
+
+	/**
+	 * The same deletes with a turn of the event loop after each batch, so a
+	 * purge never holds the thread that serves requests for more than one batch.
+	 */
+	async cleanupOldRequestsInBatches(
+		payloadRetentionMs: number,
+		requestRetentionMs: number,
+		{
+			batchRows = CLEANUP_BATCH_ROWS,
+			signal,
+		}: { batchRows?: number; signal?: AbortSignal } = {},
+	): Promise<CleanupResult> {
+		const total: CleanupResult = { removedRequests: 0, removedPayloads: 0 };
+		for (const batch of this.cleanupBatches(
+			payloadRetentionMs,
+			requestRetentionMs,
+			batchRows,
+		)) {
+			total.removedRequests += batch.removedRequests;
+			total.removedPayloads += batch.removedPayloads;
+			await yieldToEventLoop();
+			if (signal?.aborted) break;
+		}
+		return total;
+	}
+
+	/** Each batch is at most `batchRows` requests and `batchRows` payloads, read through an index or from the front. */
+	private *cleanupBatches(
+		payloadRetentionMs: number,
+		requestRetentionMs: number | undefined,
+		batchRows: number,
+	): Generator<CleanupResult> {
+		for (;;) {
+			const now = Date.now();
+			let removedRequests = 0;
+			if (
+				typeof requestRetentionMs === "number" &&
+				Number.isFinite(requestRetentionMs)
+			) {
+				removedRequests = this.requests.deleteOlderThan(
+					now - requestRetentionMs,
+					batchRows,
+				);
+			}
+			const removedPayloads = this.requests.deleteOldestExpiredPayloads(
+				now - payloadRetentionMs,
+				batchRows,
+			);
+			yield { removedRequests, removedPayloads };
+			if (removedRequests < batchRows && removedPayloads < batchRows) return;
+		}
 	}
 
 	close(): void {

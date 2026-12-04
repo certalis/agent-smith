@@ -673,31 +673,44 @@ export class RequestRepository extends BaseRepository<RequestData> {
 		}));
 	}
 
-	deleteOlderThan(cutoffTs: number): number {
-		return this.runWithChanges(`DELETE FROM requests WHERE timestamp < ?`, [
-			cutoffTs,
-		]);
+	deleteOlderThan(cutoffTs: number, limit: number): number {
+		return this.runWithChanges(
+			`DELETE FROM requests WHERE rowid IN (
+				SELECT rowid FROM requests WHERE timestamp < ? LIMIT ?
+			)`,
+			[cutoffTs, limit],
+		);
 	}
 
 	clear(): number {
 		return this.runWithChanges(`DELETE FROM requests`);
 	}
 
-	deleteOrphanedPayloads(): number {
-		return this.runWithChanges(
-			`DELETE FROM request_payloads WHERE id NOT IN (SELECT id FROM requests)`,
+	/**
+	 * A payload is inserted when its request ends, so rowid order is arrival
+	 * order and the expired payloads sit at the front. Deleting from the front
+	 * until the first live one reads only the rows it removes; a payload whose
+	 * request is gone counts as expired. A request that ended after a younger
+	 * one keeps its payload until that one expires, at most its own duration.
+	 */
+	deleteOldestExpiredPayloads(cutoffTs: number, limit: number): number {
+		const oldest = this.query<{ rowid: number; timestamp: number | null }>(
+			`SELECT rp.rowid AS rowid, r.timestamp AS timestamp
+			FROM request_payloads rp
+			LEFT JOIN requests r ON r.id = rp.id
+			ORDER BY rp.rowid
+			LIMIT ?`,
+			[limit],
 		);
-	}
-
-	/** Scans the payloads, not the request history, so its cost stays bounded by payload retention. */
-	deletePayloadsOlderThan(cutoffTs: number): number {
+		const firstLive = oldest.findIndex(
+			({ timestamp }) => timestamp !== null && timestamp >= cutoffTs,
+		);
+		const expiredCount = firstLive === -1 ? oldest.length : firstLive;
+		const lastExpired = oldest[expiredCount - 1];
+		if (!lastExpired) return 0;
 		return this.runWithChanges(
-			`DELETE FROM request_payloads
-			WHERE EXISTS (
-				SELECT 1 FROM requests r
-				WHERE r.id = request_payloads.id AND r.timestamp < ?
-			)`,
-			[cutoffTs],
+			`DELETE FROM request_payloads WHERE rowid <= ?`,
+			[lastExpired.rowid],
 		);
 	}
 }

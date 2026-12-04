@@ -407,6 +407,123 @@ describe("DatabaseOperations", () => {
 		}
 	});
 
+	describe("retention cleanup", () => {
+		const DAY = 24 * 60 * 60 * 1000;
+
+		function saveWithPayload(
+			dbOps: DatabaseOperations,
+			id: string,
+			ageMs: number,
+		): void {
+			dbOps.saveRequest(
+				id,
+				"POST",
+				"/v1/openai/responses",
+				"openai",
+				"/responses",
+				null,
+				200,
+				true,
+				null,
+				1,
+				0,
+				undefined,
+				{ timestamp: Date.now() - ageMs, payload: { id } },
+			);
+		}
+
+		function openDatabase(): DatabaseOperations {
+			const tempDir = mkdtempSync(join(tmpdir(), "agent-smith-db-ops-"));
+			tempDirs.push(tempDir);
+			return new DatabaseOperations(join(tempDir, "agent-smith.db"));
+		}
+
+		function databaseWithExpiredPayloads(count: number): DatabaseOperations {
+			const dbOps = openDatabase();
+			for (let index = 0; index < count; index++) {
+				saveWithPayload(dbOps, `expired-${index}`, 8 * DAY);
+			}
+			return dbOps;
+		}
+
+		function payloadIds(dbOps: DatabaseOperations): string[] {
+			return (
+				dbOps
+					.getDatabase()
+					.query("SELECT id FROM request_payloads ORDER BY rowid")
+					.all() as Array<{ id: string }>
+			).map(({ id }) => id);
+		}
+
+		it("deletes expired payloads, orphans and request history, keeping the live rows", () => {
+			const dbOps = openDatabase();
+			try {
+				const db = dbOps.getDatabase();
+				db.run("PRAGMA foreign_keys = OFF");
+				db.run(
+					"INSERT INTO request_payloads (id, json) VALUES ('orphan', '{}')",
+				);
+				db.run("PRAGMA foreign_keys = ON");
+				saveWithPayload(dbOps, "past-history", 40 * DAY);
+				saveWithPayload(dbOps, "expired-payload", 8 * DAY);
+				saveWithPayload(dbOps, "live", 1_000);
+
+				dbOps.cleanupOldRequests(7 * DAY, 30 * DAY, 1);
+				expect(payloadIds(dbOps)).toEqual(["live"]);
+				expect(dbOps.getRecentRequests(10).map(({ id }) => id)).toEqual([
+					"live",
+					"expired-payload",
+				]);
+			} finally {
+				dbOps.close();
+			}
+		});
+
+		it("yields to the event loop between batches", async () => {
+			const dbOps = databaseWithExpiredPayloads(25);
+			try {
+				let turns = 0;
+				let running = true;
+				const countTurn = () => {
+					if (!running) return;
+					turns++;
+					setImmediate(countTurn);
+				};
+				setImmediate(countTurn);
+
+				const removed = await dbOps.cleanupOldRequestsInBatches(
+					7 * DAY,
+					365 * DAY,
+					{ batchRows: 10 },
+				);
+				running = false;
+
+				expect(removed).toEqual({ removedRequests: 0, removedPayloads: 25 });
+				expect(payloadIds(dbOps)).toEqual([]);
+				expect(turns).toBeGreaterThanOrEqual(3);
+			} finally {
+				dbOps.close();
+			}
+		});
+
+		it("stops between batches once aborted", async () => {
+			const dbOps = databaseWithExpiredPayloads(25);
+			try {
+				const stop = new AbortController();
+				const run = dbOps.cleanupOldRequestsInBatches(7 * DAY, 365 * DAY, {
+					batchRows: 10,
+					signal: stop.signal,
+				});
+				stop.abort();
+
+				expect(await run).toEqual({ removedRequests: 0, removedPayloads: 10 });
+				expect(payloadIds(dbOps)).toHaveLength(15);
+			} finally {
+				dbOps.close();
+			}
+		});
+	});
+
 	describe("compact", () => {
 		function databaseWithFreedPages() {
 			const tempDir = mkdtempSync(join(tmpdir(), "agent-smith-db-ops-"));
