@@ -67,7 +67,9 @@ const DEFAULT_ACK_TIMEOUT_MS = Number(
 );
 const DEFAULT_SHUTDOWN_DELAY_MS = 100;
 const DEFAULT_MAX_HELD_BYTES =
-	Number(process.env.AGENT_SMITH_USAGE_WORKER_MAX_HELD_MB || 256) * 1024 * 1024;
+	Number(process.env.AGENT_SMITH_USAGE_WORKER_MAX_HELD_MB || 1024) *
+	1024 *
+	1024;
 const MESSAGE_OVERHEAD_BYTES = 1024;
 
 /** Roughly what a message keeps alive until the worker acknowledges it: its bodies dominate. */
