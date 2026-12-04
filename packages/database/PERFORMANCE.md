@@ -27,9 +27,9 @@ This document describes the database indexes added to improve query performance 
 - **Used by**: Load balancer account selection
 
 ### 5. Per-Account Analytics
-- **Index**: `idx_requests_account_timestamp` on `requests(account_used, timestamp DESC)`
-- **Purpose**: Optimizes queries for individual account performance
-- **Used by**: Account performance dashboards
+- **Index**: `idx_requests_account_timestamp_cost` on `requests(account_used, timestamp DESC, cost_usd)`
+- **Purpose**: Optimizes queries for individual account performance, and covers the per-seat cost sum so it never reads request rows
+- **Used by**: Account performance dashboards, pool status night budget (every probe)
 
 ### 6. Cost Analysis
 - **Index**: `idx_requests_cost_model` on `requests(cost_usd, model, timestamp DESC)`

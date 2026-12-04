@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseOperations } from "./database-operations";
+import { ACCOUNT_COST_SINCE_SQL } from "./repositories/request.repository";
 
 const tempDirs: string[] = [];
 
@@ -542,6 +543,24 @@ describe("DatabaseOperations", () => {
 				dbOps.close();
 			}
 		});
+	});
+
+	it("sums a seat's cost from an index alone, without reading request rows", () => {
+		const tempDir = mkdtempSync(join(tmpdir(), "agent-smith-db-ops-"));
+		tempDirs.push(tempDir);
+		const dbOps = new DatabaseOperations(join(tempDir, "agent-smith.db"));
+		try {
+			const plan = dbOps
+				.getDatabase()
+				.query(`EXPLAIN QUERY PLAN ${ACCOUNT_COST_SINCE_SQL}`)
+				.all("seat", 0) as Array<{ detail: string }>;
+
+			expect(plan.map(({ detail }) => detail)).toEqual([
+				expect.stringContaining("USING COVERING INDEX"),
+			]);
+		} finally {
+			dbOps.close();
+		}
 	});
 
 	describe("compact", () => {
