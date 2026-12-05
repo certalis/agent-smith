@@ -99,8 +99,8 @@ describe("local client routing", () => {
 			env: environment,
 		});
 		expect(routed.exitCode).toBe(0);
-		expect(routed.stdout.toString()).toBe(
-			"https://pool.example.com/v1/claude-code",
+		expect(routed.stdout.toString()).toMatch(
+			/^http:\/\/127\.0\.0\.1:\d+\/v1\/claude-code$/,
 		);
 		await apply({ ...target, enabled: false });
 		for (const name of ["claude", "codex"]) {

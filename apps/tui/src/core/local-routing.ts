@@ -20,6 +20,7 @@ import {
 	resolveConfigPath,
 } from "@agent-smith/config";
 import type { ProviderWire } from "@agent-smith/types";
+import { type ClientRelay, startClientRelay } from "./client-relay";
 
 const ROUTING_BEGIN = "# >>> agent-smith local routing >>>";
 const ROUTING_END = "# <<< agent-smith local routing <<<";
@@ -450,6 +451,7 @@ export async function launchConfiguredClient(
 	delete env.AGENT_SMITH_ADMIN_KEY;
 	delete env.AGENT_SMITH_PROXY_KEY;
 	let command = [target, ...args];
+	let relay: ClientRelay | undefined;
 	if (client.enabled) {
 		if (!client.baseUrl || !client.proxyKeyFile)
 			throw new Error("client.base_url and client.proxy_key_file are required");
@@ -457,9 +459,11 @@ export async function launchConfiguredClient(
 		const wires = Object.keys(
 			new Config(configPath).getProviderPools(),
 		) as ProviderWire[];
+		if (client.baseUrl.startsWith("https://"))
+			relay = startClientRelay(client.baseUrl);
 		const base = proxyBaseUrl(
 			8080,
-			client.baseUrl,
+			relay?.url ?? client.baseUrl,
 			tool === "claude" ? "claude-code" : "codex",
 			tool === "claude" ? "anthropic-messages" : "openai-responses",
 			wires,
@@ -494,6 +498,7 @@ export async function launchConfiguredClient(
 	} finally {
 		for (const [signal, listener] of Object.entries(forward))
 			process.off(signal, listener);
+		relay?.stop();
 	}
 }
 

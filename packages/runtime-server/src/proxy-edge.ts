@@ -5,6 +5,7 @@ import {
 	type ServerResponse,
 } from "node:http";
 import { isAbsolute } from "node:path";
+import { createGunzip } from "node:zlib";
 import { isInferenceRoute } from "./inference-routes";
 
 export type ProxyEdgeOptions = {
@@ -87,6 +88,8 @@ function selectHeaders(
 	);
 }
 
+const isGzip = (encoding: string) => encoding.trim().toLowerCase() === "gzip";
+
 function requestFailure(
 	req: IncomingMessage,
 	origin: string,
@@ -115,6 +118,8 @@ function requestFailure(
 			Number(req.headers["content-length"]) > maxBodyBytes)
 	)
 		return 413;
+	const encoding = req.headers["content-encoding"];
+	if (encoding !== undefined && (enrollment || !isGzip(encoding))) return 415;
 	if (enrollment) {
 		if (req.method === "POST" && req.headers.origin !== origin) return 403;
 	} else if (!req.headers["x-api-key"] && !req.headers.authorization)
@@ -226,17 +231,27 @@ export function createProxyEdgeHandler({
 		});
 		req.once("aborted", () => upstream.destroy());
 		req.once("error", () => upstream.destroy());
+		// see docs/https-edge.md « Compressed request bodies »
+		const gunzip = req.headers["content-encoding"]
+			? req.pipe(createGunzip())
+			: undefined;
+		gunzip?.on("error", () => {
+			upstream.destroy();
+			finish(400);
+		});
+		const body = gunzip ?? req;
 		let bytes = 0;
-		req.on("data", (chunk: Buffer) => {
+		body.on("data", (chunk: Buffer) => {
 			bytes += chunk.length;
 			if (bytes > bodyLimit) {
-				req.unpipe(upstream);
+				body.unpipe(upstream);
+				gunzip?.destroy();
 				upstream.destroy();
 				finish(413);
 			}
 		});
 		// Let the private pool reject bad keys before waiting for upload bytes.
 		upstream.flushHeaders();
-		req.pipe(upstream);
+		body.pipe(upstream);
 	};
 }

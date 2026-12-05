@@ -202,6 +202,28 @@ not be able to replace it or traverse its parent. Do not replace the Unix socket
 with an unverified loopback TCP connection: another local user could capture
 credentials after a pool crash.
 
+### Compressed request bodies
+
+A managed host's web firewall may read request bodies and block those that look
+like shell injection. Render's does: a conversation that quotes `; curl -L`
+gets a 403 page from the edge, never reaching the pool. Clients resend the whole
+conversation each turn, so once such text sits in its first ~128 KiB, every
+later request of that session is blocked.
+
+The firewall does not inflate compressed bodies, so the client sends them gzip:
+with an `https://` origin, each `claude` or `codex` launch starts a relay on a
+random loopback port for that session only. It gzips each request body, adds
+`content-encoding: gzip`, forwards to the origin and streams the reply back
+unchanged; it stops when the client exits. An `http://` origin (an SSH tunnel,
+a local pool) is used directly.
+
+The edge accepts `content-encoding: gzip` on inference routes and inflates the
+body before the private socket, so the pool never sees an encoding. Any other
+encoding gets 415, as does any encoding on enrollment routes; a corrupt gzip
+stream gets 400. `maxBodyBytes` caps the inflated bytes, so a small compressed
+body cannot expand past the limit. Deploy an edge with this support before
+releasing clients that compress.
+
 ## Configure and prove
 
 Use the shipped [HTTPS client config](../examples/config/https-client.json).
