@@ -113,11 +113,13 @@ describe("client commands", () => {
 			"client-bin",
 			"agent-smith-claude-companion",
 		);
-		expect(f.launch("claude").stdout.toString()).toContain(
-			`url=https://pool.example.test/v1/claude-code\napi=synthetic-forwarding-key\noauth=unset\nproxy=unset\nadmin=unset\narg=--plugin-dir\narg=${companionDir}\narg=two words\narg=$(not-a-command)`,
+		const routed = f.launch("claude").stdout.toString();
+		expect(routed).toMatch(/url=http:\/\/127\.0\.0\.1:\d+\/v1\/claude-code\n/);
+		expect(routed).toContain(
+			`\napi=synthetic-forwarding-key\noauth=unset\nproxy=unset\nadmin=unset\narg=--plugin-dir\narg=${companionDir}\narg=two words\narg=$(not-a-command)`,
 		);
-		expect(f.launch("codex").stdout.toString()).toContain(
-			'model_providers.agent_smith.base_url="https://pool.example.test/v1/codex"',
+		expect(f.launch("codex").stdout.toString()).toMatch(
+			/model_providers\.agent_smith\.base_url="http:\/\/127\.0\.0\.1:\d+\/v1\/codex"/,
 		);
 		expect(f.run("off")).toMatchObject({ enabled: false, installed: true });
 		unlinkSync(f.keyPath);
@@ -153,11 +155,11 @@ describe("client commands", () => {
 			client: {
 				...f.initial.client,
 				enabled: true,
-				base_url: "https://changed.example.test",
+				base_url: "http://127.0.0.1:18181",
 			},
 		});
 		expect(f.launch("claude").stdout.toString()).toContain(
-			"url=https://changed.example.test/v1/claude-code",
+			"url=http://127.0.0.1:18181/v1/claude-code",
 		);
 		f.save();
 		expect(f.launch("claude").stdout.toString()).toContain("url=unset");

@@ -134,9 +134,11 @@ agent-smith client on
 ```
 
 Open a new terminal and use `claude` or `codex` normally. The wrappers only add
-their own marked `PATH` entry; they do not replace the real binaries or start a
-second proxy. The forwarding key is for inference, not dashboard or management
-access.
+their own marked `PATH` entry; they do not replace the real binaries. With an
+`https://` origin, each session also runs a loopback relay that gzips request
+bodies so the host's firewall cannot block conversations that quote shell
+commands ([details](docs/https-edge.md#compressed-request-bodies)). The
+forwarding key is for inference, not dashboard or management access.
 
 Claude sends one device credential in the API-key header to the gateway; it is
 not an Anthropic Console key. Claude in Chrome and claude.ai cloud connectors are not available by default in this

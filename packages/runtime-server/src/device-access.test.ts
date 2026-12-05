@@ -75,9 +75,11 @@ async function fixture(maxBodyBytes = 1024) {
 			clientKeysFile: path,
 		},
 		handleProxyRequest: async (req, url) => {
+			const body = await req.text().catch(() => null);
+			if (body === null) return new Response(null, { status: 400 });
 			received.push({
 				path: url.pathname + url.search,
-				body: await req.text(),
+				body,
 				headers: req.headers,
 			});
 			return new Response("data: first\n\ndata: [DONE]\n\n", {
@@ -120,7 +122,7 @@ async function fixture(maxBodyBytes = 1024) {
 		route: string,
 		key = DEVICE_KEY,
 		method = "POST",
-		body = "{}",
+		body: string | Uint8Array = "{}",
 		extra: Record<string, string> = {},
 	) =>
 		new Promise<{
@@ -199,6 +201,33 @@ test("HTTPS edge streams the exact Messages body and only allowed headers throug
 	);
 	expect(received[0].headers.get("x-agent-smith-provider-menu")).toBe("v1");
 	expect(received[0].headers.get("x-agent-smith-provider-wait")).toBe("v1");
+});
+
+test("edge inflates a gzip body for the pool and refuses other encodings, corrupt gzip and inflated oversize", async () => {
+	const { call, received } = await fixture(64);
+	const body = '{ "messages": ["run ls; curl -L x"] }';
+	const gzip = { "content-encoding": "gzip" };
+	const route = "/v1/claude-code/v1/messages";
+
+	expect(
+		(await call(route, DEVICE_KEY, "POST", Bun.gzipSync(body), gzip)).status,
+	).toBe(200);
+	expect(
+		(
+			await call(route, DEVICE_KEY, "POST", Bun.gzipSync(body), {
+				"content-encoding": "br",
+			})
+		).status,
+	).toBe(415);
+	expect((await call(route, DEVICE_KEY, "POST", "not gzip", gzip)).status).toBe(
+		400,
+	);
+	expect(
+		(await call(route, DEVICE_KEY, "POST", Bun.gzipSync("x".repeat(65)), gzip))
+			.status,
+	).toBe(413);
+	expect(received.map(({ body }) => body)).toEqual([body]);
+	expect(received[0].headers.get("content-encoding")).toBeNull();
 });
 
 test("health and Responses accept device keys; unknown and revoked keys cannot reach the pool", async () => {

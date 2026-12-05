@@ -40,6 +40,7 @@
 		"@agent-smith/config": "workspace:*",
 		"@agent-smith/core": "workspace:*",
 		"@agent-smith/database": "workspace:*",
+		"@agent-smith/http": "workspace:*",
 		"@agent-smith/logger": "workspace:*",
 		"@agent-smith/oauth-flow": "workspace:*",
 		"@agent-smith/providers": "workspace:*",
