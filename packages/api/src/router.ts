@@ -402,7 +402,12 @@ export class APIRouter {
 				{ status: 401 },
 			);
 		}
-		const status = await getCallerPoolStatus(pool, model, callerId);
+		const status = await getCallerPoolStatus(
+			pool,
+			model,
+			callerId,
+			url.searchParams.get("nightBudget") === "1",
+		);
 		if (!status) {
 			return Response.json(
 				{ error: "No provider in this pool serves the model" },

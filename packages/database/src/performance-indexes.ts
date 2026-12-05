@@ -44,13 +44,16 @@ export function addPerformanceIndexes(db: Database): void {
 	`);
 	log.info("Added index: idx_accounts_paused");
 
-	// 5. Index on requests(account_used, timestamp) for per-account analytics
-	// Used in account performance queries
+	// 5. Index on requests(account_used, timestamp, cost_usd) for per-account analytics.
+	// Carrying cost_usd lets a pool status read that asks for the night budget sum
+	// each seat's weekly cost from the index alone, instead of one table read per
+	// request of the week, which blocks the server on a cold cache.
 	db.run(`
-		CREATE INDEX IF NOT EXISTS idx_requests_account_timestamp 
-		ON requests(account_used, timestamp DESC)
+		CREATE INDEX IF NOT EXISTS idx_requests_account_timestamp_cost
+		ON requests(account_used, timestamp DESC, cost_usd)
 	`);
-	log.info("Added index: idx_requests_account_timestamp");
+	db.run("DROP INDEX IF EXISTS idx_requests_account_timestamp");
+	log.info("Added index: idx_requests_account_timestamp_cost");
 
 	// 6. Additional indexes based on observed query patterns
 

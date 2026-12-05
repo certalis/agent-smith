@@ -9,6 +9,10 @@ import {
 } from "@agent-smith/config/standalone";
 import { createProxyEdgeHandler } from "./proxy-edge";
 
+// The first boot after an index change builds it over the whole request
+// history: a deadline it cannot meet would restart the pool before it finishes.
+const POOL_READY_DEADLINE_MS = 10 * 60_000;
+
 async function bounded<T>(promise: Promise<T>, ms: number): Promise<T> {
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	try {
@@ -175,7 +179,7 @@ export async function startStandalone(
 				child.once("error", failed);
 				child.once("close", failed);
 			}),
-			120_000,
+			POOL_READY_DEADLINE_MS,
 		);
 		server.listen(options.port, "0.0.0.0");
 		await once(server, "listening");

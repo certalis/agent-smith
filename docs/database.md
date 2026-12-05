@@ -243,7 +243,7 @@ Core indexes created by schema setup and performance-index migrations include:
 - `idx_requests_timestamp_account`
 - `idx_requests_model_timestamp`
 - `idx_requests_success_timestamp`
-- `idx_requests_account_timestamp`
+- `idx_requests_account_timestamp_cost`
 - `idx_requests_cost_model`
 - `idx_requests_response_time`
 - `idx_requests_tokens`

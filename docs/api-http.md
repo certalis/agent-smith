@@ -383,7 +383,10 @@ when at least one provider reachable by this caller has an enabled subscription
 pool. A provider without a pool can still contribute reachable personal seats
 or API-key accounts, so `eligibleAccounts` can be nonzero when it is false.
 `admissionWaitMs` comes from the route's first reachable provider.
-`nightBudget` is null unless a provider this caller reaches has a
+`nightBudget` is present only when the read adds `nightBudget=1`
+(`?pool=anthropic-messages&nightBudget=1`): it sums a week of recorded cost for
+every seat, so a scheduler that polls should ask for it only when it sizes a
+night batch. When asked for, it is null unless a provider this caller reaches has a
 `caller_night_pacing` policy for it. Otherwise it is an estimate, in
 cost-equivalent USD rounded to cents, of what the caller may still spend under
 its night targets: `seatsCostEq` is the seats' remaining night headroom priced

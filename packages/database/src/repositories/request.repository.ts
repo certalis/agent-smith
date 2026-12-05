@@ -18,6 +18,10 @@ import { BaseRepository } from "./base.repository";
 
 const log = new Logger("RequestRepository");
 
+/** Pool status runs it for every seat when asked for the night budget, so an index must cover it. */
+export const ACCOUNT_COST_SINCE_SQL =
+	"SELECT SUM(cost_usd) AS cost FROM requests WHERE account_used = ? AND timestamp >= ?";
+
 /**
  * Linkage recorded in `meta.trace` wins, because the worker nulls both bodies
  * before the payload reaches `save`. Body extraction is the fallback.
@@ -625,14 +629,10 @@ export class RequestRepository extends BaseRepository<RequestData> {
 
 	sumAccountCostSince(accountId: string, since: number): number {
 		return (
-			this.get<{ cost: number | null }>(
-				`
-				SELECT SUM(cost_usd) AS cost
-				FROM requests
-				WHERE account_used = ? AND timestamp >= ?
-			`,
-				[accountId, since],
-			)?.cost ?? 0
+			this.get<{ cost: number | null }>(ACCOUNT_COST_SINCE_SQL, [
+				accountId,
+				since,
+			])?.cost ?? 0
 		);
 	}
 

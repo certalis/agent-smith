@@ -638,7 +638,6 @@ test("caller status uses only reachable provider pool facts and the first provid
 		retryAtMs: null,
 		holdSeconds: 20,
 		admissionWaitMs: 1700,
-		nightBudget: null,
 	});
 	expect(reached).toEqual(["codex:true"]);
 	reached.length = 0;
@@ -652,11 +651,12 @@ test("caller status uses only reachable provider pool facts and the first provid
 	expect(reached).toEqual(["codex:true", "next:true"]);
 });
 
-test("caller status sums a night budget over reachable providers only when one paces the caller", async () => {
+test("caller status sums a night budget over reachable providers only when asked and one paces the caller", async () => {
 	const now = 1_700_000_000_000;
 	setSystemTime(new Date(now));
 	const route = {
 		scope: { kind: "pool-route", wire: "anthropic-messages" },
+		readNightBudget: true,
 	} as RouteRequest;
 	const status = (nightBudget: ProviderStatus["nightBudget"]) => ({
 		poolEnabled: true,
@@ -707,6 +707,13 @@ test("caller status sums a night budget over reachable providers only when one p
 				})
 			)?.nightBudget,
 		).toBeNull();
+		expect(
+			await getCallerPoolStatus({
+				...input,
+				route: { ...route, readNightBudget: false },
+				providers: providersWith({ night: true, seatsCostEq: 1 }),
+			}),
+		).not.toHaveProperty("nightBudget");
 	} finally {
 		setSystemTime();
 	}

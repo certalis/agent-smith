@@ -234,12 +234,15 @@ describe("getProviderCallerStatus for a paced caller", () => {
 		account_uuid: null,
 	});
 
+	const costReads: string[] = [];
+
 	function statusAt(
 		now: number,
 		accounts: Account[],
 		callerId = "box",
 		settings = pool,
 		email?: string,
+		readNightBudget = true,
 	) {
 		setSystemTime(new Date(now));
 		const ctx = {
@@ -253,7 +256,10 @@ describe("getProviderCallerStatus for a paced caller", () => {
 			dbOps: {
 				getAccountsByProvider: () => accounts,
 				getEnrollmentContact: () => (email ? { email } : undefined),
-				getAccountCostSince: () => 60,
+				getAccountCostSince: (accountId: string) => {
+					costReads.push(accountId);
+					return 60;
+				},
 			},
 			providerRegistry: { getProvider: () => provider },
 		} as unknown as Parameters<typeof getProviderCallerStatus>[3];
@@ -263,6 +269,7 @@ describe("getProviderCallerStatus for a paced caller", () => {
 			callerId,
 			ctx,
 			true,
+			readNightBudget,
 		);
 	}
 
@@ -294,6 +301,27 @@ describe("getProviderCallerStatus for a paced caller", () => {
 		expect(
 			statusAt(saturdayNight, [seat("a", 0.3), key], "laptop"),
 		).not.toHaveProperty("nightBudget");
+	});
+
+	it("reads no seat cost unless the status read asks for the night budget", () => {
+		costReads.length = 0;
+		const unasked = statusAt(
+			saturdayNight,
+			[seat("a", 0.3)],
+			"box",
+			pool,
+			undefined,
+			false,
+		);
+		expect(unasked).not.toHaveProperty("nightBudget");
+		expect(unasked.servableSeats).toBe(1);
+		expect(costReads).toEqual([]);
+
+		expect(statusAt(saturdayNight, [seat("a", 0.3)]).nightBudget).toEqual({
+			night: true,
+			seatsCostEq: expect.closeTo(50 * 2, 6),
+		});
+		expect(costReads).toEqual(["a"]);
 	});
 
 	it("stops a seat's night headroom at its own weekly cap", () => {

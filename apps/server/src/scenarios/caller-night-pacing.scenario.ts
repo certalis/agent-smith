@@ -24,13 +24,13 @@ const body = (topic: string) =>
 		messages: [{ role: "user", content: topic }],
 	});
 
-const poolStatus = (id: string) =>
+const poolStatus = (id: string, query = "&nightBudget=1") =>
 	({
 		type: "request",
 		transport: "unix",
 		id,
 		method: "GET",
-		path: "/api/pool-status?pool=anthropic-messages",
+		path: `/api/pool-status?pool=anthropic-messages${query}`,
 		headers: {
 			"x-api-key": wireProxyKey,
 			"x-agent-smith-device-key": wireDeviceKey,
@@ -110,6 +110,7 @@ export default defineScenario({
 			sessionId: "unpaced-tuesday-night",
 		},
 		poolStatus("status-tuesday-night"),
+		poolStatus("poll-tuesday-night", ""),
 		{ type: "advance", by: "11800s" },
 		{
 			...standaloneRequest,
@@ -145,6 +146,13 @@ export default defineScenario({
 			type: "client",
 			request: "status-tuesday-night",
 			jsonPath: { path: "nightBudget.creditsCostEq", value: 0 },
+		},
+		{
+			id: "a-poll-without-the-flag-leaves-the-budget-out",
+			type: "client",
+			request: "poll-tuesday-night",
+			status: 200,
+			bodyExcludes: ["nightBudget"],
 		},
 		{
 			id: "no-window-is-opened-into-the-morning",

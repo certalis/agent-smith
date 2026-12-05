@@ -140,8 +140,8 @@ reports that as `retryAtMs`, and the device moves to its ordered fallback
 providers when it has them. Weekends and public holidays are not special:
 the night runs every day, and a holiday counts as a working day.
 
-The device's pool status also reports `nightBudget`, what it may still spend
-tonight in cost-equivalent USD
+The device's pool status, read with `nightBudget=1`, also reports
+`nightBudget`, what it may still spend tonight in cost-equivalent USD
 ([caller pool capacity](api-http.md#caller-pool-capacity)): for each pooled
 seat, the points left under both its night target and its weekly cap
 (`weekly_max_usage`, or its `weekly_max_usage_by_email` entry), priced at its own
