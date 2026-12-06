@@ -191,6 +191,7 @@ export type ClientRoutingFileConfig = {
 	base_url?: string;
 	proxy_key_file?: string;
 	keep_claude_login?: boolean;
+	remote_control?: boolean;
 	pool_ssh_host?: string;
 };
 
@@ -199,6 +200,7 @@ export type ClientRoutingConfig = {
 	baseUrl?: string;
 	proxyKeyFile?: string;
 	keepClaudeLogin?: boolean;
+	remoteControl?: boolean;
 	poolSshHost?: string;
 };
 
@@ -514,6 +516,9 @@ function sanitizeClientRouting(
 	}
 	if (typeof value.keep_claude_login === "boolean") {
 		client.keep_claude_login = value.keep_claude_login;
+	}
+	if (typeof value.remote_control === "boolean") {
+		client.remote_control = value.remote_control;
 	}
 	if (
 		typeof value.pool_ssh_host === "string" &&
@@ -924,6 +929,7 @@ function clientRouting(
 		...(client?.base_url && { baseUrl: client.base_url }),
 		...(client?.proxy_key_file && { proxyKeyFile: client.proxy_key_file }),
 		...(client?.keep_claude_login === true && { keepClaudeLogin: true }),
+		...(client?.remote_control === false && { remoteControl: false }),
 		...(client?.pool_ssh_host && { poolSshHost: client.pool_ssh_host }),
 	};
 }

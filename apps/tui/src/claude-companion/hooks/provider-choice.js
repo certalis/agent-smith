@@ -311,9 +311,14 @@ export async function retryCapacityBlockedRequest({
 	return result;
 }
 
+/** Only the Agent Smith launcher loads this plugin, and in Remote Control mode its proxy sends api.anthropic.com's Messages API to the pool. */
 export function isAnthropicPoolRequest(url) {
 	try {
-		return new URL(url).pathname.startsWith("/v1/pool/anthropic-messages/");
+		const { hostname, pathname } = new URL(url);
+		return (
+			pathname.startsWith("/v1/pool/anthropic-messages/") ||
+			(hostname === "api.anthropic.com" && pathname === "/v1/messages")
+		);
 	} catch {
 		return false;
 	}

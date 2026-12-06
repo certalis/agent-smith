@@ -144,6 +144,9 @@ Claude sends one device credential in the API-key header to the gateway; it is
 not an Anthropic Console key. Claude in Chrome and claude.ai cloud connectors are not available by default in this
 mode; `client.keep_claude_login` keeps them on. See the
 [client behavior and limits](docs/https-edge.md#configure-and-prove).
+Pool sessions stay available in Remote Control (the Claude apps) unless
+`client.remote_control` is `false`
+([how it works](docs/https-edge.md#remote-control-mode)).
 
 Use `agent-smith client off` to use ordinary local Claude Code/Codex again;
 `agent-smith client status` shows the switch and launcher setup. Add `--raw` for

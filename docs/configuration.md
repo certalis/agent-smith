@@ -174,6 +174,13 @@ shared-pool use. The launchers read it each time Claude Code or Codex starts:
   Each request also carries that login's token to this Agent Smith server, which
   removes it before forwarding. Claude Code asks for a login when none is saved.
   Codex is unchanged.
+- `remote_control`: `true` by default; only literal `false` turns it off. It
+  starts Claude Code with `ANTHROPIC_BASE_URL` unset, which Claude Code requires
+  before it offers Remote Control, and points it at a per-session HTTPS proxy
+  that sends the Messages API to the pool instead. It needs a saved claude.ai
+  login and implies `keep_claude_login`. Without `openssl` on `PATH` the session
+  starts the usual way and says Remote Control is off. See
+  [Remote Control mode](https-edge.md#remote-control-mode). Codex is unchanged.
 - `pool_ssh_host`: absent by default. The SSH destination (`user@host` or a
   `~/.ssh/config` alias) of the standalone pool host, used only by
   `agent-smith menubar` to read the pool's status. It must start with a letter,

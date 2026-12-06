@@ -20,6 +20,13 @@ import {
 	resolveConfigPath,
 } from "@agent-smith/config";
 import type { ProviderWire } from "@agent-smith/types";
+import {
+	ensureInterceptionCertificate,
+	FORWARD_PROXY_USER,
+	type ForwardProxy,
+	type InterceptionCertificate,
+	startForwardProxy,
+} from "./client-forward-proxy";
 import { type ClientRelay, startClientRelay } from "./client-relay";
 
 const ROUTING_BEGIN = "# >>> agent-smith local routing >>>";
@@ -195,6 +202,72 @@ unset AGENT_SMITH_PROXY_KEY
 export ANTHROPIC_BASE_URL=${shellQuote(baseUrl)}
 exec ${shellQuote(claudePath)} --plugin-dir ${shellQuote(companionDir)} "$@"
 `;
+}
+
+const PROXY_VARIABLES = ["HTTPS_PROXY", "https_proxy"] as const;
+const NO_PROXY_HOSTS = "localhost,127.0.0.1,::1";
+
+/** A session started from inside a Remote Control session inherits that session's proxy; it must not chain through it. */
+function dropInheritedForwardProxy(
+	env: Record<string, string | undefined>,
+): void {
+	for (const name of PROXY_VARIABLES)
+		if (env[name]?.startsWith(`http://${FORWARD_PROXY_USER}:`))
+			delete env[name];
+}
+
+/** A dev server started from Bash outlives the session and would keep sending its HTTPS to a closed proxy. */
+const BASH_WITHOUT_PROXY_SETTINGS = JSON.stringify({
+	hooks: {
+		SessionStart: [
+			{
+				hooks: [
+					{
+						type: "command",
+						command: `[ -z "$CLAUDE_ENV_FILE" ] || echo 'unset ${PROXY_VARIABLES.join(" ")}' >> "$CLAUDE_ENV_FILE"`,
+					},
+				],
+			},
+		],
+	},
+});
+
+/** Without openssl the session still starts, on the pool's base URL and without Remote Control. */
+function remoteControlCertificate(
+	configPath: string,
+): InterceptionCertificate | undefined {
+	try {
+		return ensureInterceptionCertificate(
+			join(dirname(configPath), "remote-control"),
+		);
+	} catch (error) {
+		const reason = error instanceof Error ? error.message : String(error);
+		console.error(
+			`Agent Smith: Remote Control is off for this session: ${reason}`,
+		);
+		return undefined;
+	}
+}
+
+/** Leaves ANTHROPIC_BASE_URL unset, which Claude Code requires for Remote Control. */
+function forwardProxyClientEnv(
+	env: Record<string, string | undefined>,
+	proxyUrl: string,
+	caFile: string,
+): Record<string, string | undefined> {
+	const routed = { ...env };
+	for (const name of [
+		"ANTHROPIC_API_KEY",
+		"ANTHROPIC_AUTH_TOKEN",
+		"ANTHROPIC_BASE_URL",
+		"ANTHROPIC_UNIX_SOCKET",
+	])
+		delete routed[name];
+	for (const name of PROXY_VARIABLES) routed[name] = proxyUrl;
+	routed.NO_PROXY = NO_PROXY_HOSTS;
+	routed.no_proxy = NO_PROXY_HOSTS;
+	routed.NODE_EXTRA_CA_CERTS = caFile;
+	return routed;
 }
 
 function codexWrapper(
@@ -446,12 +519,14 @@ export async function launchConfiguredClient(
 ): Promise<number> {
 	if (tool !== "claude" && tool !== "codex")
 		throw new Error("Unknown Agent Smith client");
+	dropInheritedForwardProxy(process.env);
 	const client = readClientRouting(configPath);
-	const env = { ...process.env };
+	let env: Record<string, string | undefined> = { ...process.env };
 	delete env.AGENT_SMITH_ADMIN_KEY;
 	delete env.AGENT_SMITH_PROXY_KEY;
 	let command = [target, ...args];
 	let relay: ClientRelay | undefined;
+	let forwardProxy: ForwardProxy | undefined;
 	if (client.enabled) {
 		if (!client.baseUrl || !client.proxyKeyFile)
 			throw new Error("client.base_url and client.proxy_key_file are required");
@@ -459,26 +534,53 @@ export async function launchConfiguredClient(
 		const wires = Object.keys(
 			new Config(configPath).getProviderPools(),
 		) as ProviderWire[];
-		if (client.baseUrl.startsWith("https://"))
-			relay = startClientRelay(client.baseUrl);
-		const base = proxyBaseUrl(
-			8080,
-			relay?.url ?? client.baseUrl,
-			tool === "claude" ? "claude-code" : "codex",
-			tool === "claude" ? "anthropic-messages" : "openai-responses",
-			wires,
-		);
-		const script =
-			tool === "claude"
-				? claudeWrapper(
-						target,
-						base,
-						keyFile,
-						client.keepClaudeLogin === true,
-						claudeCompanionDir,
-					)
-				: codexWrapper(target, base, keyFile);
-		command = ["/bin/sh", "-c", script, "--", ...args];
+		const certificate =
+			tool === "claude" && client.remoteControl !== false
+				? remoteControlCertificate(configPath)
+				: undefined;
+		if (certificate) {
+			forwardProxy = await startForwardProxy({
+				poolUrl: proxyBaseUrl(
+					8080,
+					client.baseUrl,
+					"claude-code",
+					"anthropic-messages",
+					wires,
+				),
+				deviceKey: readFileSync(keyFile, "utf8").trim(),
+				certificate,
+			});
+			env = forwardProxyClientEnv(env, forwardProxy.url, certificate.caFile);
+			command = [
+				target,
+				"--settings",
+				BASH_WITHOUT_PROXY_SETTINGS,
+				"--plugin-dir",
+				claudeCompanionDir,
+				...args,
+			];
+		} else {
+			if (client.baseUrl.startsWith("https://"))
+				relay = startClientRelay(client.baseUrl);
+			const base = proxyBaseUrl(
+				8080,
+				relay?.url ?? client.baseUrl,
+				tool === "claude" ? "claude-code" : "codex",
+				tool === "claude" ? "anthropic-messages" : "openai-responses",
+				wires,
+			);
+			const script =
+				tool === "claude"
+					? claudeWrapper(
+							target,
+							base,
+							keyFile,
+							client.keepClaudeLogin === true,
+							claudeCompanionDir,
+						)
+					: codexWrapper(target, base, keyFile);
+			command = ["/bin/sh", "-c", script, "--", ...args];
+		}
 	}
 	const child = Bun.spawn(command, {
 		env,
@@ -499,6 +601,7 @@ export async function launchConfiguredClient(
 		for (const [signal, listener] of Object.entries(forward))
 			process.off(signal, listener);
 		relay?.stop();
+		forwardProxy?.stop();
 	}
 }
 
