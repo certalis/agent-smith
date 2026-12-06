@@ -262,3 +262,31 @@ approved inference request through the same pool. Public requests with no key,
 unknown keys and deleted device keys must receive 401. Management and OAuth
 paths must receive 404 at the edge, including with a valid device key. Confirm
 streaming and that the configured database path and account state remain single.
+
+### Remote Control mode
+
+Claude Code offers Remote Control (the session in the Claude apps) only when
+`ANTHROPIC_BASE_URL` is unset or exactly `https://api.anthropic.com`, so a
+pool session would never show up there. Unless `client.remote_control` is
+`false`, the launcher leaves it unset and starts a proxy for that one session
+instead:
+
+- `HTTPS_PROXY` points Claude Code at a loopback proxy that needs a random
+  per-session password, and `NODE_EXTRA_CA_CERTS` makes it trust a local CA.
+- The proxy decrypts only `api.anthropic.com`. `/v1/messages` and
+  `/v1/messages/count_tokens` go to the pool with the device key and a gzip
+  body; the login token is removed. Every other path (Remote Control, usage,
+  account) goes to Anthropic unchanged, on the saved claude.ai login.
+- Every other host is tunnelled without being decrypted.
+
+The CA lives in `remote-control/` next to the config. A name constraint limits
+it to `api.anthropic.com`, and its signing key is deleted once it has signed
+the one leaf certificate, so it cannot vouch for anything else. The leaf is
+renewed 30 days before it expires.
+
+Bash commands run without the proxy settings (a `SessionStart` hook unsets
+them), so a dev server started from Bash keeps working after the session ends.
+Hooks and MCP servers keep them and tunnel their HTTPS while the session runs. A
+session started from inside one does not chain through the outer proxy. The
+claude.ai login decides Remote Control, `/usage` and plan features, while the
+pool's seat serves the turns.

@@ -5,10 +5,11 @@ import {
 	mkdtempSync,
 	readFileSync,
 	rmSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
 	disableLocalClientRouting,
 	enableLocalClientRouting,
@@ -32,6 +33,74 @@ afterEach(() => {
 		rmSync(tempDirs.pop() as string, { force: true, recursive: true });
 	}
 });
+
+async function launchRecordingClaude(
+	path: string,
+	inheritedProxy?: string,
+	client: Record<string, unknown> = {},
+) {
+	const directory = tempDir();
+	const configPath = join(directory, "agent-smith.json");
+	const proxyKeyFile = join(directory, "device.key");
+	const realClaude = join(directory, "real-claude");
+	const report = join(directory, "report.txt");
+	writeFileSync(proxyKeyFile, "client-forwarding-key\n", { mode: 0o600 });
+	writeFileSync(
+		configPath,
+		JSON.stringify({
+			client: {
+				enabled: true,
+				base_url: "https://pool.example.com",
+				proxy_key_file: proxyKeyFile,
+				...client,
+			},
+		}),
+		{ mode: 0o600 },
+	);
+	writeFileSync(
+		realClaude,
+		`#!/bin/sh\nprintf "%s\\n" "\${ANTHROPIC_BASE_URL-unset}" "\${ANTHROPIC_API_KEY-unset}" "$HTTPS_PROXY" "$NO_PROXY" "$NODE_EXTRA_CA_CERTS" "$@" > ${JSON.stringify(report)}\n`,
+		{ mode: 0o700 },
+	);
+	const launcher = Bun.spawn(
+		[
+			process.execPath,
+			new URL("./client-launcher.ts", import.meta.url).pathname,
+			configPath,
+			"claude",
+			realClaude,
+			join(directory, "companion"),
+			"hello",
+		],
+		{
+			env: {
+				PATH: path,
+				HOME: directory,
+				ANTHROPIC_BASE_URL: "http://127.0.0.1:18181/v1/claude-code",
+				ANTHROPIC_API_KEY: "synthetic-inherited-api-key",
+				...(inheritedProxy && { HTTPS_PROXY: inheritedProxy }),
+			},
+			stdout: "pipe",
+			stderr: "pipe",
+		},
+	);
+	const [exitCode, stderr] = await Promise.all([
+		launcher.exited,
+		new Response(launcher.stderr).text(),
+	]);
+	const [baseUrl, apiKey, proxy, noProxy, caFile, ...args] = readFileSync(
+		report,
+		"utf8",
+	)
+		.trimEnd()
+		.split("\n");
+	return {
+		directory,
+		exitCode,
+		stderr,
+		report: { baseUrl, apiKey, proxy, noProxy, caFile, args },
+	};
+}
 
 describe("local client routing", () => {
 	it("applies the install-client opt-in and removes it without changing real clients or unrelated shell settings", async () => {
@@ -81,6 +150,7 @@ describe("local client routing", () => {
 		const target = {
 			base_url: "https://pool.example.com",
 			proxy_key_file: proxyKeyFile,
+			remote_control: false,
 		};
 		for (const client of [undefined, target]) {
 			await apply(client);
@@ -365,6 +435,81 @@ printf "%s\\n" "$@"
 		expect(status.enabled).toBe(true);
 		expect(existsSync(join(binDir, "claude"))).toBe(true);
 		expect(existsSync(join(binDir, "codex"))).toBe(false);
+	});
+
+	it.skipIf(!Bun.which("openssl"))(
+		"starts Claude Code in Remote Control mode by default: no ANTHROPIC_BASE_URL, its own session proxy, and Bash commands without it",
+		async () => {
+			const inheritedProxy = "http://agent-smith:outer-session@127.0.0.1:9";
+			const launched = await launchRecordingClaude(
+				`${dirname(Bun.which("openssl") as string)}:/usr/bin:/bin`,
+				inheritedProxy,
+			);
+
+			expect(launched.exitCode).toBe(0);
+			expect(launched.report).toMatchObject({
+				baseUrl: "unset",
+				apiKey: "unset",
+				noProxy: "localhost,127.0.0.1,::1",
+				caFile: join(launched.directory, "remote-control", "ca.pem"),
+			});
+			expect(launched.report.proxy).toMatch(
+				/^http:\/\/agent-smith:[0-9a-f]{48}@127\.0\.0\.1:\d+$/,
+			);
+			expect(launched.report.proxy).not.toBe(inheritedProxy);
+			expect(existsSync(launched.report.caFile)).toBe(true);
+			const [flag, settings, ...rest] = launched.report.args;
+			expect([flag, ...rest]).toEqual([
+				"--settings",
+				"--plugin-dir",
+				join(launched.directory, "companion"),
+				"hello",
+			]);
+
+			const envFile = join(launched.directory, "claude-env");
+			const hook = JSON.parse(settings).hooks.SessionStart[0].hooks[0].command;
+			Bun.spawnSync(["/bin/sh", "-c", hook], {
+				env: { CLAUDE_ENV_FILE: envFile },
+			});
+			const bash = Bun.spawnSync(
+				[
+					"/bin/sh",
+					"-c",
+					`. "$CLAUDE_ENV_FILE"; printf "%s %s" "\${HTTPS_PROXY-unset}" "\${https_proxy-unset}"`,
+				],
+				{
+					env: {
+						CLAUDE_ENV_FILE: envFile,
+						HTTPS_PROXY: "proxy",
+						https_proxy: "proxy",
+					},
+				},
+			);
+			expect(bash.stdout.toString()).toBe("unset unset");
+		},
+	);
+
+	it("starts Claude Code on the pool's base URL when Remote Control cannot run or is off", async () => {
+		const pathWithoutOpenssl = join(tempDir(), "bin");
+		mkdirSync(pathWithoutOpenssl);
+		symlinkSync("/bin/cat", join(pathWithoutOpenssl, "cat"));
+
+		const fallback = await launchRecordingClaude(pathWithoutOpenssl);
+		const off = await launchRecordingClaude("/usr/bin:/bin", undefined, {
+			remote_control: false,
+		});
+
+		for (const launched of [fallback, off]) {
+			expect(launched.exitCode).toBe(0);
+			expect(launched.report.baseUrl).toMatch(
+				/^http:\/\/127\.0\.0\.1:\d+\/v1\/claude-code$/,
+			);
+			expect(launched.report.proxy).toBe("");
+		}
+		expect(fallback.stderr).toContain(
+			"Agent Smith: Remote Control is off for this session: Remote Control mode needs openssl on PATH",
+		);
+		expect(off.stderr).toBe("");
 	});
 
 	it("refuses a configured Agent Smith server without a forwarding key file", async () => {

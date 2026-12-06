@@ -45,6 +45,7 @@ exit "\${FAKE_EXIT_CODE:-0}"
 			base_url: "https://pool.example.test",
 			proxy_key_file: keyPath,
 			keep_claude_login: false,
+			remote_control: false,
 		},
 	};
 	const save = (data = initial) =>

@@ -1,11 +1,29 @@
 import { expect, test } from "bun:test";
 import {
 	classifyCapacityResponse,
+	isAnthropicPoolRequest,
 	readCapacityDetails,
 	readPromotionDetails,
 	retryCapacityBlockedRequest,
 } from "../hooks/provider-choice.js";
 import { register } from "../hooks/register.js";
+
+test("a Messages call is a pool request on the pool route and on api.anthropic.com, which Remote Control mode intercepts", () => {
+	expect(
+		isAnthropicPoolRequest(
+			"https://pool.example/v1/pool/anthropic-messages/v1/messages",
+		),
+	).toBe(true);
+	expect(
+		isAnthropicPoolRequest("https://api.anthropic.com/v1/messages?beta=true"),
+	).toBe(true);
+	expect(
+		isAnthropicPoolRequest("https://api.anthropic.com/api/oauth/usage"),
+	).toBe(false);
+	expect(
+		isAnthropicPoolRequest("https://pool.example/v1/claude-code/v1/messages"),
+	).toBe(false);
+});
 
 function base64url(value: unknown): string {
 	const bytes = new TextEncoder().encode(JSON.stringify(value));

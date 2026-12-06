@@ -55,6 +55,7 @@ describe("provider configuration", () => {
 				base_url: "http://127.0.0.1:18181/",
 				proxy_key_file: "/tmp/agent-smith.key",
 				keep_claude_login: true,
+				remote_control: false,
 			},
 		});
 
@@ -63,6 +64,7 @@ describe("provider configuration", () => {
 			baseUrl: "http://127.0.0.1:18181",
 			proxyKeyFile: "/tmp/agent-smith.key",
 			keepClaudeLogin: true,
+			remoteControl: false,
 		});
 	});
 

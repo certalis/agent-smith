@@ -11,7 +11,7 @@ const UNFORWARDED_REQUEST_HEADERS = [
 
 export type ClientRelay = { url: string; stop: () => void };
 
-function forwardedHeaders(original: Headers): Headers {
+export function forwardedHeaders(original: Headers): Headers {
 	const headers = new Headers(original);
 	for (const name of UNFORWARDED_REQUEST_HEADERS) headers.delete(name);
 	return headers;
@@ -28,44 +28,58 @@ async function compressedBody(
 	return Bun.gzipSync(body);
 }
 
+/** Answers an unreachable upstream with an Anthropic-shaped error, which Claude Code shows and retries. */
+export async function fetchUpstream(
+	target: string,
+	init: RequestInit,
+	unreachable: string,
+): Promise<Response> {
+	try {
+		const upstream = await fetch(target, { ...init, redirect: "manual" });
+		return withSanitizedProxyHeaders(upstream);
+	} catch (error) {
+		const reason = error instanceof Error ? error.message : String(error);
+		return Response.json(
+			{
+				type: "error",
+				error: { type: "api_error", message: `${unreachable}: ${reason}` },
+			},
+			{ status: 502 },
+		);
+	}
+}
+
 /**
- * Forwards this machine's client requests to a remote pool with gzip request
- * bodies: a managed host's firewall reads plain JSON bodies and blocks
- * conversations that quote shell commands. See docs/https-edge.md « Compressed
- * request bodies ».
+ * Sends one client request to the pool with a gzip body: a managed host's
+ * firewall reads plain JSON bodies and blocks conversations that quote shell
+ * commands. See docs/https-edge.md « Compressed request bodies ».
  */
+export async function relayToPool(
+	req: Request,
+	target: string,
+	headers: Headers,
+): Promise<Response> {
+	const body = await compressedBody(req, headers);
+	return fetchUpstream(
+		target,
+		{ method: req.method, headers, body, signal: req.signal },
+		"Agent Smith relay could not reach the pool",
+	);
+}
+
 export function startClientRelay(remoteBaseUrl: string): ClientRelay {
 	const remote = remoteBaseUrl.replace(/\/+$/, "");
 	const server = Bun.serve({
 		hostname: "127.0.0.1",
 		port: 0,
 		idleTimeout: 0,
-		async fetch(req) {
+		fetch(req) {
 			const url = new URL(req.url);
-			const headers = forwardedHeaders(req.headers);
-			const body = await compressedBody(req, headers);
-			try {
-				const upstream = await fetch(`${remote}${url.pathname}${url.search}`, {
-					method: req.method,
-					headers,
-					body,
-					signal: req.signal,
-					redirect: "manual",
-				});
-				return withSanitizedProxyHeaders(upstream);
-			} catch (error) {
-				const reason = error instanceof Error ? error.message : String(error);
-				return Response.json(
-					{
-						type: "error",
-						error: {
-							type: "api_error",
-							message: `Agent Smith relay could not reach the pool: ${reason}`,
-						},
-					},
-					{ status: 502 },
-				);
-			}
+			return relayToPool(
+				req,
+				`${remote}${url.pathname}${url.search}`,
+				forwardedHeaders(req.headers),
+			);
 		},
 	});
 	return {
