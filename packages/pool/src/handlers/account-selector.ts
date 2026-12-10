@@ -46,7 +46,21 @@ type PoolUsageCap = {
 export type AccountSelectionOptions = {
 	allowRevalidationProbe?: boolean;
 	applyTeamRouting?: boolean;
+	threadAccountId?: string | null;
 };
+
+/**
+ * Who a seat is judged for: the named caller, and the seat a message thread
+ * binds the request to. Only that seat can continue the thread, so the
+ * ceilings that spread load across the fleet do not hold it; the seat's own
+ * caps, the caller's ceilings and the upstream's full window still do.
+ */
+export type SeatRequester = {
+	callerId?: string;
+	threadAccountId?: string | null;
+};
+
+const UPSTREAM_WINDOW_LIMIT = 1;
 
 function quotaCeiling(
 	account: Account,
@@ -71,12 +85,27 @@ function isQuotaBlocking(
 	account: Account,
 	bucket: string,
 	window: NonNullable<Account["quota_state"]>["windows"][string],
-	fleetThreshold: number,
 	now: number,
 	model: string | undefined,
-	maxUsage: PoolUsageCap | undefined,
+	ctx: SeatPolicyContext,
+	requester: SeatRequester,
 ): boolean {
-	const threshold = quotaCeiling(account, bucket, fleetThreshold, maxUsage);
+	const bound = requester.threadAccountId === account.id;
+	const maxUsage = pooledMaxUsage(
+		provider,
+		account,
+		bucket,
+		ctx,
+		now,
+		requester.callerId,
+		bound,
+	);
+	const threshold = quotaCeiling(
+		account,
+		bucket,
+		bound ? UPSTREAM_WINDOW_LIMIT : ctx.runtime.quotaThreshold,
+		maxUsage,
+	);
 	return (
 		(provider.quotaBucketsFor(model)?.includes(bucket) ?? true) &&
 		(maxUsage === undefined
@@ -107,6 +136,7 @@ function pooledMaxUsage(
 	ctx: SeatPolicyContext,
 	now: number,
 	callerId?: string,
+	bound = false,
 ): PoolUsageCap | undefined {
 	const teamRouting = ctx.runtime.pool;
 	if (teamRouting?.enabled !== true || !isAllowlisted(account, teamRouting))
@@ -119,7 +149,7 @@ function pooledMaxUsage(
 		);
 		return {
 			limit: Math.min(
-				teamRouting.maxUsage,
+				bound ? UPSTREAM_WINDOW_LIMIT : teamRouting.maxUsage,
 				accountCap ?? Number.POSITIVE_INFINITY,
 			),
 			overridesFleetThreshold: false,
@@ -136,7 +166,8 @@ function pooledMaxUsage(
 			: undefined;
 	return {
 		limit: Math.min(
-			accountOverride ?? teamRouting.weeklyMaxUsage,
+			accountOverride ??
+				(bound ? UPSTREAM_WINDOW_LIMIT : teamRouting.weeklyMaxUsage),
 			callerOverride ?? Number.POSITIVE_INFINITY,
 		),
 		overridesFleetThreshold: accountOverride !== undefined,
@@ -162,11 +193,10 @@ export function servesCaller(
 function isQuotaEligible(
 	provider: Provider,
 	account: Account,
-	fleetThreshold: number,
 	now: number,
 	model: string | undefined,
 	ctx: SeatPolicyContext,
-	callerId?: string,
+	requester: SeatRequester = {},
 ): boolean {
 	for (const [name, window] of Object.entries(
 		account.quota_state?.windows ?? {},
@@ -177,10 +207,10 @@ function isQuotaEligible(
 				account,
 				name,
 				window,
-				fleetThreshold,
 				now,
 				model,
-				pooledMaxUsage(provider, account, name, ctx, now, callerId),
+				ctx,
+				requester,
 			)
 		) {
 			return false;
@@ -194,7 +224,7 @@ function isQuotaEligible(
 			model,
 			ctx.runtime.pool,
 			now,
-			callerId,
+			requester.callerId,
 		) === null
 	);
 }
@@ -255,19 +285,11 @@ export function isServableNow(
 	model: string | undefined,
 	ctx: SeatPolicyContext,
 	now: number,
-	callerId?: string,
+	requester: SeatRequester = {},
 ): boolean {
 	return (
 		cooldownEnd(account, now) === null &&
-		isQuotaEligible(
-			provider,
-			account,
-			ctx.runtime.quotaThreshold,
-			now,
-			model,
-			ctx,
-			callerId,
-		)
+		isQuotaEligible(provider, account, now, model, ctx, requester)
 	);
 }
 
@@ -297,7 +319,7 @@ function blockingResets(
 	model: string | undefined,
 	ctx: EligibilityContext,
 	now: number,
-	callerId?: string,
+	requester: SeatRequester,
 ): number[] {
 	const nightEnd = nightPacingBlock(
 		provider,
@@ -305,7 +327,7 @@ function blockingResets(
 		model,
 		ctx.runtime.pool,
 		now,
-		callerId,
+		requester.callerId,
 	)?.retryAt;
 	return Object.entries(account.quota_state?.windows ?? {})
 		.filter(
@@ -317,10 +339,10 @@ function blockingResets(
 					account,
 					bucket,
 					window,
-					ctx.runtime.quotaThreshold,
 					now,
 					model,
-					pooledMaxUsage(provider, account, bucket, ctx, now, callerId),
+					ctx,
+					requester,
 				),
 		)
 		.map(([, window]) => window.resetAt as number)
@@ -333,7 +355,7 @@ function quotaBlockForAccount(
 	model: string | undefined,
 	ctx: EligibilityContext,
 	now: number,
-	callerId?: string,
+	requester: SeatRequester,
 ): ProviderCapacityBlock | null {
 	const night = nightPacingBlock(
 		provider,
@@ -341,7 +363,7 @@ function quotaBlockForAccount(
 		model,
 		ctx.runtime.pool,
 		now,
-		callerId,
+		requester.callerId,
 	);
 	const blocking = Object.entries(account.quota_state?.windows ?? {}).filter(
 		([bucket, window]) =>
@@ -350,10 +372,10 @@ function quotaBlockForAccount(
 				account,
 				bucket,
 				window,
-				ctx.runtime.quotaThreshold,
 				now,
 				model,
-				pooledMaxUsage(provider, account, bucket, ctx, now, callerId),
+				ctx,
+				requester,
 			),
 	);
 	if (blocking.length === 0) return night;
@@ -381,7 +403,7 @@ export function getQuotaCapacityBlock(
 	meta: RequestMeta,
 	ctx: ResolvedPoolContext,
 	seatsFor: (fleet: Account[]) => Account[] = (fleet) => fleet,
-	callerId?: string,
+	requester: SeatRequester = {},
 ): ProviderCapacityBlock | null {
 	const now = Date.now();
 	const blocks = seatsFor(fleetAccounts(ctx.providerName, ctx))
@@ -392,7 +414,7 @@ export function getQuotaCapacityBlock(
 				meta.model,
 				ctx,
 				now,
-				callerId,
+				requester,
 			),
 		)
 		.filter((block): block is ProviderCapacityBlock => block !== null);
@@ -411,23 +433,13 @@ function servableAt(
 	model: string | undefined,
 	ctx: EligibilityContext,
 	now: number,
-	callerId?: string,
+	requester: SeatRequester,
 ): number | null {
 	const cooldown = cooldownEnd(account, now);
-	if (
-		isQuotaEligible(
-			provider,
-			account,
-			ctx.runtime.quotaThreshold,
-			now,
-			model,
-			ctx,
-			callerId,
-		)
-	) {
+	if (isQuotaEligible(provider, account, now, model, ctx, requester)) {
 		return cooldown;
 	}
-	const resets = blockingResets(provider, account, model, ctx, now, callerId);
+	const resets = blockingResets(provider, account, model, ctx, now, requester);
 	return resets.length > 0 ? Math.max(...resets, cooldown ?? 0) : null;
 }
 
@@ -442,18 +454,19 @@ function soonestServableAt(
 	model: string | undefined,
 	ctx: EligibilityContext,
 	now: number,
-	callerId?: string,
+	requester: SeatRequester = {},
 ): number | null {
 	if (
 		!fleet.some(
 			(account) =>
-				blockingResets(provider, account, model, ctx, now, callerId).length > 0,
+				blockingResets(provider, account, model, ctx, now, requester).length >
+				0,
 		)
 	) {
 		return null;
 	}
 	const times = seats.flatMap((account) => {
-		const at = servableAt(provider, account, model, ctx, now, callerId);
+		const at = servableAt(provider, account, model, ctx, now, requester);
 		return at === null ? [] : [at];
 	});
 	return times.length > 0 ? Math.min(...times) : null;
@@ -516,7 +529,7 @@ export function getProviderCallerStatus(
 					)
 	).filter((account) => servesCaller(account, ctx, callerId));
 	const servableSeats = accounts.filter((account) =>
-		isServableNow(strategy, account, model, ctx, now, callerId),
+		isServableNow(strategy, account, model, ctx, now, { callerId }),
 	).length;
 	const nightBudget = readNightBudget
 		? callerNightBudget(strategy, accounts, model, callerId, ctx, now)
@@ -526,15 +539,9 @@ export function getProviderCallerStatus(
 		servableSeats,
 		retryAt:
 			servableSeats === 0
-				? soonestServableAt(
-						strategy,
-						accounts,
-						accounts,
-						model,
-						ctx,
-						now,
+				? soonestServableAt(strategy, accounts, accounts, model, ctx, now, {
 						callerId,
-					)
+					})
 				: null,
 		admissionWaitMs: config.admissionWaitMs,
 		...(nightBudget && { nightBudget }),
@@ -579,7 +586,7 @@ export function getSoonestQuotaReset(
 	meta: RequestMeta,
 	ctx: ResolvedPoolContext,
 	seatsFor: (fleet: Account[]) => Account[] = (fleet) => fleet,
-	callerId?: string,
+	requester: SeatRequester = {},
 ): number | null {
 	const fleet = fleetAccounts(ctx.providerName, ctx);
 	return soonestServableAt(
@@ -589,7 +596,7 @@ export function getSoonestQuotaReset(
 		meta.model,
 		ctx,
 		Date.now(),
-		callerId,
+		requester,
 	);
 }
 
@@ -615,21 +622,17 @@ export function getSeatRefusal(
 	const seats = threadAccountId
 		? callerSeats.filter((account) => account.id === threadAccountId)
 		: callerSeats;
+	const requester = { callerId, threadAccountId };
 	const hasQuotaFor = (caller: string | undefined) => (account: Account) =>
-		isQuotaEligible(
-			ctx.provider,
-			account,
-			ctx.runtime.quotaThreshold,
-			now,
-			meta.model,
-			ctx,
-			caller,
-		);
+		isQuotaEligible(ctx.provider, account, now, meta.model, ctx, {
+			callerId: caller,
+			threadAccountId,
+		});
 	const hasQuotaForCaller = hasQuotaFor(callerId);
 	if (callerSeats.some(hasQuotaForCaller)) {
 		const times = seats.flatMap((account) => {
 			const at =
-				servableAt(ctx.provider, account, meta.model, ctx, now, callerId) ??
+				servableAt(ctx.provider, account, meta.model, ctx, now, requester) ??
 				(hasQuotaForCaller(account) ? now : null);
 			return at === null ? [] : [at];
 		});
@@ -649,7 +652,7 @@ export function getSeatRefusal(
 		meta.model,
 		ctx,
 		now,
-		callerId,
+		requester,
 	);
 	if (at === null) return null;
 	const heldForCaller = callerId
@@ -682,15 +685,7 @@ export function isEveryAccountQuotaBlocked(
 	callerId?: string,
 ): boolean {
 	return !fleetAccounts(ctx.providerName, ctx).some((account) =>
-		isQuotaEligible(
-			ctx.provider,
-			account,
-			ctx.runtime.quotaThreshold,
-			now,
-			meta.model,
-			ctx,
-			callerId,
-		),
+		isQuotaEligible(ctx.provider, account, now, meta.model, ctx, { callerId }),
 	);
 }
 
@@ -699,7 +694,7 @@ function selectRevalidationProbe(
 	ctx: ResolvedPoolContext,
 	now: number,
 	model: string | undefined,
-	callerId?: string,
+	requester: SeatRequester,
 ): Account[] {
 	const probes = ctx.quotaProbeAt;
 	const lastProbeAt = probes?.get(ctx.providerName);
@@ -718,15 +713,7 @@ function selectRevalidationProbe(
 			return (
 				routing?.enabled !== true ||
 				!isAllowlisted(account, routing) ||
-				isQuotaEligible(
-					ctx.provider,
-					account,
-					ctx.runtime.quotaThreshold,
-					now,
-					model,
-					ctx,
-					callerId,
-				)
+				isQuotaEligible(ctx.provider, account, now, model, ctx, requester)
 			);
 		})
 		.sort(
@@ -754,6 +741,7 @@ export function getOrderedAccounts(
 ): Account[] {
 	const now = Date.now();
 	const callerId = teamRequest?.callerId;
+	const requester = { callerId, threadAccountId: options.threadAccountId };
 	const providerAccounts = ctx.dbOps
 		.getAvailableAccountsByProvider(ctx.providerName)
 		.filter(
@@ -762,15 +750,7 @@ export function getOrderedAccounts(
 				servesCaller(account, ctx, callerId),
 		);
 	const eligible = providerAccounts.filter((account) =>
-		isQuotaEligible(
-			ctx.provider,
-			account,
-			ctx.runtime.quotaThreshold,
-			now,
-			meta.model,
-			ctx,
-			callerId,
-		),
+		isQuotaEligible(ctx.provider, account, now, meta.model, ctx, requester),
 	);
 	const candidates =
 		eligible.length > 0
@@ -783,7 +763,7 @@ export function getOrderedAccounts(
 						ctx,
 						now,
 						meta.model,
-						callerId,
+						requester,
 					);
 	const useUpResets = new Map(
 		candidates.map((account) => [

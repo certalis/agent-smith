@@ -85,7 +85,10 @@ unless `weekly_max_usage_by_email` sets an explicit ceiling for one account.
 Both pool-wide ceilings stay under the fleet `quota_threshold` (default `0.98`)
 and an account's `switch_threshold`, so `1` reaches the whole window only with
 `quota_threshold: 1`; a `weekly_max_usage_by_email` entry replaces the fleet
-threshold for its account.
+threshold for its account. `max_usage`, `weekly_max_usage` and
+`quota_threshold` spread new work across the fleet; a
+[thread continuation](#affinity-and-failover) on its own seat is not held by
+them.
 `caller_weekly_max_usage` remains an additional, lower ceiling for one named
 authenticated device. A device's entry may name another device instead of a
 number, `{"box": 0.7, "box-floor": "box"}`, to share that device's ceiling as
@@ -193,7 +196,7 @@ answering the session ([client behaviour](https-edge.md#waiting-out-a-busy-pool)
 | Refusal | Status | Body |
 | --- | --- | --- |
 | Every seat the request may use is cooling after a per-minute 429 or a token-refresh backoff, and one of them still has quota | 429 | `Every pooled account this request can use is cooling down with quota left; one serves again in <n>s` |
-| The request continues a [message thread](#affinity-and-failover) whose seat is out of quota or cooling, while another seat the caller may use has quota | 429 | `This conversation's thread continues only on its own pooled account, which serves again in <n>s` |
+| The request continues a [message thread](#affinity-and-failover) whose seat is at a limit of its own or cooling, while another seat the caller may use has quota | 429 | `This conversation's thread continues only on its own pooled account, which serves again in <n>s` |
 | The last selected seat's admission queue is full or its wait timed out | 503 | `Account admission queue is full` or `Timed out waiting for account admission` |
 | The pool is [draining for a deploy](api-http.md#deployment-drain-private-administrator-only) | 503 | `Pool is draining for deployment` |
 | The [HTTPS edge](https-edge.md) already carries its `maxConcurrentRequests` active requests | 503 | empty; the wait is 1, then 10, then 30 seconds by `x-stainless-retry-count` |
@@ -261,9 +264,27 @@ The one W2 affinity is Claude message-thread continuation. A valid
 to the account that created that upstream message. Bindings are process-local,
 expire after one hour, and are capped; an expired binding falls back to normal
 account selection. This preserves the upstream thread contract without
-claiming W3 conversation pinning. While that account cannot serve, the
-continuation gets a [marked refusal](#refusals-a-wait-clears) that names when
-it serves again, even when other seats serve the caller's other requests.
+claiming W3 conversation pinning.
+
+Only that account can continue the thread, so the ceilings that spread new
+work across the fleet do not hold the continuation: `max_usage`,
+`weekly_max_usage` and the fleet `quota_threshold`. A seat at 93% of its
+five-hour window keeps serving its threads under the default `max_usage`
+while new conversations go to other seats. Every limit of that seat and caller
+still holds it:
+
+- the seat's `max_usage_by_email`, `weekly_max_usage_by_email` and
+  `switch_threshold`;
+- the device's `caller_weekly_max_usage` and its [night pacing](#night-pacing),
+  a per-device hold;
+- the upstream's own limit: a window at 100%, a quota rejection, or a cooldown;
+- a paused, team-routing-excluded or owner-only seat.
+
+New requests and expired bindings keep every ceiling, and
+`GET /api/pool-status` and the full-fleet alert count seats by them as before.
+While that account cannot serve, the continuation gets a
+[marked refusal](#refusals-a-wait-clears) that names when its own limit clears,
+even when other seats serve the caller's other requests.
 
 The selected account is tried first. Failover is deliberately bounded:
 

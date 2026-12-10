@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, setSystemTime } from "bun:test";
-import { POOL_DEFAULTS } from "@agent-smith/config";
+import { POOL_DEFAULTS, type ProviderPoolSettings } from "@agent-smith/config";
 import type { Account, AccountProvider, RequestMeta } from "@agent-smith/types";
 import type { ResolvedPoolContext } from "../pool-context";
 import {
@@ -934,5 +934,146 @@ describe("owner-only accounts", () => {
 			servableSeats: 1,
 			retryAt: null,
 		});
+	});
+});
+
+describe("a thread continuation on its own seat", () => {
+	const now = 1_700_000_000_000;
+	const fiveHourReset = now + 10 * 60_000;
+	const weeklyReset = now + 3 * 24 * 60 * 60_000;
+	const meta: RequestMeta = {
+		id: "continuation",
+		method: "POST",
+		path: "/v1/claude-code/v1/messages",
+		timestamp: now,
+	};
+
+	function seat(name: string, fiveHour: number, weekly = 0.5): Account {
+		const window = (resetAt: number, utilization: number) => ({
+			resetAt,
+			seenAt: now,
+			status: "allowed" as const,
+			utilization,
+		});
+		return Object.assign(createAccount(name, name, "claude-code"), {
+			auth_method: "oauth" as const,
+			account_uuid: name,
+			quota_state: {
+				windows: {
+					unified5h: window(fiveHourReset, fiveHour),
+					unified7d: window(weeklyReset, weekly),
+				},
+			},
+		});
+	}
+
+	function poolContext(
+		seats: Account[],
+		pool: Partial<ProviderPoolSettings> = {},
+	): ResolvedPoolContext {
+		const provider = {
+			quotaBucketsFor: () => undefined,
+			isWeeklyBucket: (bucket: string) => bucket === "unified7d",
+			isFiveHourBucket: (bucket: string) => bucket === "unified5h",
+		};
+		return {
+			providerName: "claude-code",
+			provider,
+			providerRegistry: { getProvider: () => provider },
+			runtime: {
+				quotaThreshold: 0.98,
+				pool: {
+					...POOL_DEFAULTS,
+					enabled: true,
+					allowlistedAccountUuids: seats.map((account) => account.name),
+					...pool,
+				},
+			},
+			strategy: { select: (accounts: Account[]) => accounts },
+			dbOps: {
+				getAccountsByProvider: () => seats,
+				getAvailableAccountsByProvider: () => seats,
+				getEnrollmentContact: (accountId: string) => ({
+					email: `${accountId}@example.test`,
+				}),
+			},
+			teamRouter: { order: (accounts: Account[]) => accounts },
+		} as unknown as ResolvedPoolContext;
+	}
+
+	function served(
+		seats: Account[],
+		threadAccountId: string | null,
+		pool: Partial<ProviderPoolSettings> = {},
+	): string[] {
+		setSystemTime(new Date(now));
+		return selectAccountsForRequest(
+			meta,
+			poolContext(seats, pool),
+			{
+				body: null,
+				callerId: "alice",
+				contentType: null,
+				model: undefined,
+				provider: "claude-code",
+				sessionId: "session",
+			},
+			{ threadAccountId },
+		).map((account) => account.name);
+	}
+
+	it("passes the pool's five-hour, weekly and fleet ceilings, while a new request and pool status do not", () => {
+		const seats = [seat("bound", 0.93, 0.99), seat("other", 0.5)];
+		expect(served(seats, "bound")).toEqual(["bound", "other"]);
+		expect(served(seats, null)).toEqual(["other"]);
+		expect(
+			getProviderCallerStatus(
+				"claude-code",
+				undefined,
+				"alice",
+				poolContext(seats),
+				false,
+				false,
+			),
+		).toMatchObject({ servableSeats: 1 });
+	});
+
+	it.each([
+		[
+			"its five-hour email cap",
+			seat("bound", 0.93),
+			{ maxUsageByEmail: { "bound@example.test": 0.92 } },
+		],
+		[
+			"its weekly email cap",
+			seat("bound", 0.1, 0.85),
+			{ weeklyMaxUsageByEmail: { "bound@example.test": 0.8 } },
+		],
+		[
+			"the caller's weekly ceiling",
+			seat("bound", 0.1, 0.75),
+			{ callerWeeklyMaxUsage: { alice: 0.7 } },
+		],
+		["a full five-hour window", seat("bound", 1), {}],
+		["a full weekly window", seat("bound", 0.1, 1), {}],
+		[
+			"its own switch threshold",
+			Object.assign(seat("bound", 0.93), { switch_threshold: 0.92 }),
+			{},
+		],
+	] satisfies Array<
+		[string, Account, Partial<ProviderPoolSettings>]
+	>)("stops at %s", (_, bound, pool) => {
+		expect(served([bound, seat("other", 0.5)], "bound", pool)).toEqual([
+			"other",
+		]);
+	});
+
+	it("names the thread's wait by the window that truly blocks its seat", () => {
+		setSystemTime(new Date(now));
+		const seats = [seat("bound", 1, 0.97), seat("other", 0.5)];
+		expect(
+			getSeatRefusal(meta, poolContext(seats), (fleet) => fleet, "bound"),
+		).toEqual({ cause: "thread", at: fiveHourReset });
 	});
 });
