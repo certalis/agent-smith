@@ -51,6 +51,19 @@ describe("usage cap configuration", () => {
 			weeklyMaxUsageByEmail: { "full@example.test": 1 },
 		});
 	});
+	it("accepts 100% five-hour and weekly ceilings", () => {
+		const { config } = configFrom();
+		config.setProviderPool("claude-code", {
+			max_usage: 1,
+			max_usage_by_email: { "full@example.test": 1 },
+			weekly_max_usage: 1,
+		});
+		expect(config.getTeamRouting("claude-code")).toMatchObject({
+			maxUsage: 1,
+			maxUsageByEmail: { "full@example.test": 1 },
+			weeklyMaxUsage: 1,
+		});
+	});
 	it("normalizes private caps and preserves them across ordinary updates", () => {
 		const { config, path } = configFrom({
 			max_usage_by_email: { " Lead@Example.test ": 0.5 },
@@ -101,7 +114,10 @@ describe("usage cap configuration", () => {
 		});
 	});
 	it.each([
-		...[0, -0.1, 0.901, Number.NaN, Infinity, "0.3", null].map((value) => ({
+		...[0, -0.1, 1.001, Number.NaN, Infinity, "0.3", null].map((value) => ({
+			max_usage: value,
+		})),
+		...[0, -0.1, 1.001, Number.NaN, Infinity, "0.3", null].map((value) => ({
 			max_usage_by_email: { "lead@example.test": value },
 		})),
 		{ max_usage_by_email: { "invalid-email": 0.5 } },
@@ -113,7 +129,7 @@ describe("usage cap configuration", () => {
 		},
 		{ max_usage_by_email: [] },
 		{ max_usage_by_email: null },
-		...[0, -0.1, 0.951, Number.NaN, Infinity, "0.3", null].map((value) => ({
+		...[0, -0.1, 1.001, Number.NaN, Infinity, "0.3", null].map((value) => ({
 			weekly_max_usage: value,
 		})),
 		...[0, -0.1, 1.001, Number.NaN, Infinity, "0.3", null].map((value) => ({

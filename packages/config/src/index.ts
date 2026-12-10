@@ -212,6 +212,9 @@ const POOL_SSH_HOST_PATTERN = /^\w[\w.-]{0,127}(@\w[\w.-]{0,127})?$/;
 const CALLER_ID_PATTERN = /^[-a-zA-Z0-9_]{1,64}$/;
 const MAX_CALLERS = 128;
 
+const isUsageCap = (cap: unknown): cap is number =>
+	isFiniteNumber(cap) && cap > 0 && cap <= 1;
+
 const isCallerWeeklyCap = (cap: unknown): cap is number =>
 	isFiniteNumber(cap) && cap > 0 && cap <= 0.95;
 
@@ -618,7 +621,6 @@ function isNonNegativeFiniteNumber(value: unknown): value is number {
 /** One invalid or duplicate email drops the whole map, never just that entry. */
 function sanitizeCapsByEmail(
 	value: unknown,
-	maximum: number,
 ): Record<string, number> | undefined {
 	if (!isRecord(value)) return undefined;
 	const entries = Object.entries(value);
@@ -627,8 +629,7 @@ function sanitizeCapsByEmail(
 	);
 	const isValid =
 		normalized.every(
-			([email, cap]) =>
-				email !== undefined && isFiniteNumber(cap) && cap > 0 && cap <= maximum,
+			([email, cap]) => email !== undefined && isUsageCap(cap),
 		) && new Set(normalized.map(([email]) => email)).size === entries.length;
 	if (!isValid) return undefined;
 	return Object.fromEntries(normalized) as Record<string, number>;
@@ -686,25 +687,14 @@ function sanitizeTeamRouting(
 	) {
 		result.allowlisted_account_uuids = [...value.allowlisted_account_uuids];
 	}
-	if (
-		isFiniteNumber(value.max_usage) &&
-		value.max_usage > 0 &&
-		value.max_usage <= 0.9
-	) {
-		result.max_usage = value.max_usage;
-	}
-	if (
-		isFiniteNumber(value.weekly_max_usage) &&
-		value.weekly_max_usage > 0 &&
-		value.weekly_max_usage <= 0.95
-	) {
+	if (isUsageCap(value.max_usage)) result.max_usage = value.max_usage;
+	if (isUsageCap(value.weekly_max_usage)) {
 		result.weekly_max_usage = value.weekly_max_usage;
 	}
-	const maxUsageByEmail = sanitizeCapsByEmail(value.max_usage_by_email, 0.9);
+	const maxUsageByEmail = sanitizeCapsByEmail(value.max_usage_by_email);
 	if (maxUsageByEmail) result.max_usage_by_email = maxUsageByEmail;
 	const weeklyMaxUsageByEmail = sanitizeCapsByEmail(
 		value.weekly_max_usage_by_email,
-		1,
 	);
 	if (weeklyMaxUsageByEmail)
 		result.weekly_max_usage_by_email = weeklyMaxUsageByEmail;
