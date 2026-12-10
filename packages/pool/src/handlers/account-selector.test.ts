@@ -4,7 +4,7 @@ import type { Account, AccountProvider, RequestMeta } from "@agent-smith/types";
 import type { ResolvedPoolContext } from "../pool-context";
 import {
 	getProviderCallerStatus,
-	getSoonestCooldownEnd,
+	getSeatRefusal,
 	getSoonestQuotaReset,
 	selectAccountsForRequest,
 } from "./account-selector";
@@ -157,54 +157,86 @@ describe("selectAccountsForRequest", () => {
 		).toBe(now + 120_000);
 	});
 
-	it("names when a seat with quota left stops cooling, never a seat out of quota", () => {
+	describe("getSeatRefusal", () => {
 		const now = 1_700_000_000_000;
-		setSystemTime(new Date(now));
 		const meta: RequestMeta = {
-			id: "request-cooling",
+			id: "request-refused",
 			method: "POST",
 			path: "/v1/claude-code/v1/messages",
 			timestamp: now,
 		};
 		const seat = (name: string, extra: Partial<Account> = {}) =>
 			Object.assign(createAccount(name, name, "claude-code"), extra);
-		const fleet = (accounts: Account[]) =>
-			({
-				providerName: "claude-code",
-				provider: quotaProvider,
-				runtime: { quotaThreshold: 0.98 },
-				dbOps: { getAccountsByProvider: () => accounts },
-			}) as unknown as ResolvedPoolContext;
-		const spent = {
+		const spentUntil = (resetAt: number) => ({
 			quota_state: {
 				windows: {
 					unified5h: {
-						resetAt: now + 3_600_000,
+						resetAt,
 						seenAt: now,
 						status: "rejected" as const,
 						utilization: null,
 					},
 				},
 			},
+		});
+		const refusal = (accounts: Account[], threadAccountId: string | null) => {
+			setSystemTime(new Date(now));
+			return getSeatRefusal(
+				meta,
+				{
+					providerName: "claude-code",
+					provider: quotaProvider,
+					runtime: { quotaThreshold: 0.98 },
+					dbOps: { getAccountsByProvider: () => accounts },
+				} as unknown as ResolvedPoolContext,
+				(fleet) => fleet,
+				threadAccountId,
+			);
 		};
 
-		expect(
-			getSoonestCooldownEnd(
-				meta,
-				fleet([
-					seat("later", { rate_limited_until: now + 60_000 }),
-					seat("sooner", { rate_limited_until: now + 30_000 }),
-					seat("spent-sooner", { rate_limited_until: now + 1_000, ...spent }),
-				]),
-			),
-		).toBe(now + 30_001);
-		expect(
-			getSoonestCooldownEnd(
-				meta,
-				fleet([seat("spent", { rate_limited_until: now + 30_000, ...spent })]),
-			),
-		).toBeNull();
-		expect(getSoonestCooldownEnd(meta, fleet([seat("idle")]))).toBeNull();
+		it("names when a seat with quota left stops cooling, never a seat out of quota", () => {
+			expect(
+				refusal(
+					[
+						seat("later", { rate_limited_until: now + 60_000 }),
+						seat("sooner", { rate_limited_until: now + 30_000 }),
+						seat("spent-sooner", {
+							rate_limited_until: now + 1_000,
+							...spentUntil(now + 3_600_000),
+						}),
+					],
+					null,
+				),
+			).toEqual({ cause: "cooling", at: now + 30_001 });
+			expect(
+				refusal(
+					[
+						seat("spent", {
+							rate_limited_until: now + 30_000,
+							...spentUntil(now + 3_600_000),
+						}),
+					],
+					null,
+				),
+			).toEqual({ cause: "quota", at: now + 3_600_000 });
+		});
+
+		it("waits for a thread's spent seat while another seat has quota left", () => {
+			const bound = seat("bound", spentUntil(now + 600_000));
+			expect(refusal([bound, seat("free")], "bound")).toEqual({
+				cause: "thread",
+				at: now + 600_000,
+			});
+			expect(
+				refusal(
+					[seat("bound", { rate_limited_until: now + 20_000 }), seat("free")],
+					"bound",
+				),
+			).toEqual({ cause: "cooling", at: now + 20_001 });
+			expect(
+				refusal([bound, seat("spent", spentUntil(now + 60_000))], "bound"),
+			).toEqual({ cause: "quota", at: now + 600_000 });
+		});
 	});
 
 	it("waits for the last of a seat's blocking windows, not the first", () => {

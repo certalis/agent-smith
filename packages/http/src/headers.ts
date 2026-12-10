@@ -16,6 +16,19 @@ export function transientRefusalHeaders(
 	return { "retry-after": seconds, [TRANSIENT_RETRY_AFTER_HEADER]: seconds };
 }
 
+/**
+ * The wait to name for a refusal that frees up as other requests finish (a
+ * seat's admission queue, the edge's request cap): 1, then 10, then 30 seconds
+ * by the client's `x-stainless-retry-count`. Untrusted client metadata can only
+ * select a bounded delay, never capacity; missing or invalid means the first.
+ */
+export function escalatingRetrySeconds(retryCount: string | null): number {
+	const count = retryCount ?? "0";
+	if (!/^\d+$/.test(count)) return 1;
+	const ordinal = Number(count);
+	return ordinal === 0 ? 1 : ordinal === 1 ? 10 : 30;
+}
+
 /** Null when the response is not a pool refusal that a wait clears. */
 export function transientRetryAfterSeconds(headers: Headers): number | null {
 	const seconds = headers.get(TRANSIENT_RETRY_AFTER_HEADER);

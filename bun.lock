@@ -31,7 +31,7 @@
     },
     "apps/tui": {
       "name": "@certalis/agent-smith",
-      "version": "0.3.0",
+      "version": "0.3.5",
       "bin": {
         "agent-smith": "dist/bin.js",
       },
@@ -185,6 +185,7 @@
         "@agent-smith/config": "workspace:*",
         "@agent-smith/core": "workspace:*",
         "@agent-smith/database": "workspace:*",
+        "@agent-smith/http": "workspace:*",
         "@agent-smith/logger": "workspace:*",
         "@agent-smith/providers": "workspace:*",
         "@agent-smith/types": "workspace:*",

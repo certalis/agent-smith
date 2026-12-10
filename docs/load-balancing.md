@@ -193,18 +193,27 @@ answering the session ([client behaviour](https-edge.md#waiting-out-a-busy-pool)
 | Refusal | Status | Body |
 | --- | --- | --- |
 | Every seat the request may use is cooling after a per-minute 429 or a token-refresh backoff, and one of them still has quota | 429 | `Every pooled account this request can use is cooling down with quota left; one serves again in <n>s` |
+| The request continues a [message thread](#affinity-and-failover) whose seat is out of quota or cooling, while another seat the caller may use has quota | 429 | `This conversation's thread continues only on its own pooled account, which serves again in <n>s` |
 | The last selected seat's admission queue is full or its wait timed out | 503 | `Account admission queue is full` or `Timed out waiting for account admission` |
 | The pool is [draining for a deploy](api-http.md#deployment-drain-private-administrator-only) | 503 | `Pool is draining for deployment` |
+| The [HTTPS edge](https-edge.md) already carries its `maxConcurrentRequests` active requests | 503 | empty; the wait is 1, then 10, then 30 seconds by `x-stainless-retry-count` |
 
-The cut is the seat's own state, not a duration: a seat that still has quota
-and is only cooling serves again after its cooldown; a seat over a quota cap or
-held by night pacing serves only after its window resets or the night ends. A
-refusal where every reachable seat is quota- or night-blocked keeps the
-unmarked `429 All pooled accounts are out of quota` with the reset in
-`Retry-After`, and a request no seat will serve at a known time keeps the
-unmarked `503 No eligible account available for this provider`: both are final
-answers. The interactive provider-capacity answer for a wrapped Claude Code
-session keeps its own **Wait** choice and is not marked.
+The cut is what the caller can still reach, not a duration: while a seat the
+caller may use has quota, the refusal clears as soon as a cooldown ends or the
+thread's own seat serves again. Only a refusal where every seat the caller may
+use is quota- or night-blocked is a final answer: an unmarked 429 with the
+soonest reset in `Retry-After`, whose body names what holds those seats:
+
+| Every seat the caller may use is held by | Body |
+| --- | --- |
+| A pool quota cap (five-hour, weekly or per-email) | `Every pooled account this request can use is out of quota; one serves again in <n>s` |
+| This device's [weekly ceiling](#provider-pools-opt-in), while another caller could still use one | `Every pooled account this request can use is at this device's weekly ceiling; one serves again in <n>s` |
+| This device's [night pacing](#night-pacing), while another caller could still use one | `Night pacing holds every pooled account this device can use; one serves again in <n>s` |
+
+A request no seat will serve at a known time keeps the unmarked
+`503 No eligible account available for this provider`. The interactive
+provider-capacity answer for a wrapped Claude Code session keeps its own
+**Wait** choice and is not marked.
 
 `quota_probe_seconds` is an opt-in zero-spend read of Anthropic's fixed OAuth
 usage endpoint for direct allowlisted Claude Code seats. It never uses a custom
@@ -252,7 +261,9 @@ The one W2 affinity is Claude message-thread continuation. A valid
 to the account that created that upstream message. Bindings are process-local,
 expire after one hour, and are capped; an expired binding falls back to normal
 account selection. This preserves the upstream thread contract without
-claiming W3 conversation pinning.
+claiming W3 conversation pinning. While that account cannot serve, the
+continuation gets a [marked refusal](#refusals-a-wait-clears) that names when
+it serves again, even when other seats serve the caller's other requests.
 
 The selected account is tried first. Failover is deliberately bounded:
 

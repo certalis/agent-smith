@@ -62,6 +62,25 @@ export type ProviderStatus = {
 	nightBudget?: ProviderNightBudget;
 };
 
+/**
+ * Why no seat a request may use serves it now. `cooling` and `thread` clear by
+ * themselves while the caller keeps a seat with quota left; `quota`,
+ * `caller-ceiling` and `night` hold until a quota window resets or the night
+ * ends on a seat the caller may use.
+ */
+export type SeatRefusalCause =
+	| "cooling"
+	| "thread"
+	| "quota"
+	| "caller-ceiling"
+	| "night";
+
+export type SeatRefusal = {
+	cause: SeatRefusalCause;
+	/** The soonest time a seat this request may use serves again. */
+	at: number;
+};
+
 export type ServeOutcome =
 	| { kind: "final"; response: Response; providerServed: boolean }
 	| {
@@ -75,8 +94,8 @@ export type ServeOutcome =
 				| "no-eligible-account";
 			block?: ProviderCapacityBlock;
 			retryAt?: number | null;
-			/** When a seat this request may use, quota left, ends its cooldown: a wait serves it, not a quota reset. */
-			coolingUntil?: number | null;
+			/** Null when no seat this request may use serves again at a known time. */
+			refusal?: SeatRefusal | null;
 			fleetFull?: boolean;
 			fleetResetAt?: number | null;
 			attemptedAccounts?: number;
