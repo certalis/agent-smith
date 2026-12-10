@@ -98,6 +98,48 @@ describe("renderMenubar", () => {
 		);
 	});
 
+	it("shows the time left until each reset when countdowns are on", () => {
+		const withResets = (fiveHourIn: number, sevenDayIn: number) =>
+			account("alice", 10, 20, {
+				usage: {
+					fiveHour: reading(10, { resetInHours: fiveHourIn }),
+					sevenDay: reading(20, { resetInHours: sevenDayIn }),
+					weeklyByModel: {},
+				},
+			});
+		const countdown = (fiveHourIn: number, sevenDayIn: number) =>
+			renderMenubar(
+				{
+					cached: {
+						fetchedAt: NOW,
+						status: pool([withResets(fiveHourIn, sevenDayIn)]),
+					},
+					error: null,
+				},
+				NOW,
+				{ resetCountdown: true },
+			);
+
+		const lines = countdown(4.25, 167);
+		expect(rowOf(lines, "alice")).toContain(
+			"5h  10% █░░░░░░░░░ 4h15m   7d  20% ██░░░░░░░░ 6d23h |",
+		);
+		expect(lines).toContain(
+			"--5h: 10% · resets in 4h15m | emojize=false symbolize=false",
+		);
+		expect(lines).toContain(
+			"--7d: 20% · resets in 6d23h | emojize=false symbolize=false",
+		);
+		expect(rowOf(countdown(0.75, 48), "alice")).toContain(
+			"5h  10% █░░░░░░░░░ 45m     7d  20% ██░░░░░░░░ 2d0h |",
+		);
+		expect(
+			render(pool([withResets(4.25, 167)])).some((line) =>
+				line.includes("resets in"),
+			),
+		).toBe(false);
+	});
+
 	it("keeps the last status with a warning when a refresh fails", () => {
 		const lines = render(pool([account("alice", 10, 20)]), "timed out");
 

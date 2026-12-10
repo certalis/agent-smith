@@ -6,6 +6,12 @@ export type MenubarSnapshot = {
 	error: string | null;
 };
 
+export type MenubarOptions = { resetCountdown?: boolean };
+
+type View = { nowMs: number; resetCountdown: boolean };
+
+const MINUTE_MS = 60_000;
+const MINUTES_PER_DAY = 1440;
 const HOUR_MS = 3_600_000;
 const STALE_READING_SECONDS = 15 * 60;
 const NEAR_CAP_PERCENT = 70;
@@ -83,14 +89,23 @@ function percentOf(
 	return window.utilization * 100;
 }
 
+function timeLeft(ms: number): string {
+	const minutes = Math.ceil(ms / MINUTE_MS);
+	if (minutes < 60) return `${minutes}m`;
+	if (minutes < MINUTES_PER_DAY)
+		return `${Math.floor(minutes / 60)}h${String(minutes % 60).padStart(2, "0")}m`;
+	return `${Math.floor(minutes / MINUTES_PER_DAY)}d${Math.floor((minutes % MINUTES_PER_DAY) / 60)}h`;
+}
+
 function resetLabel(
 	window: QuotaWindow | null | undefined,
-	format: Intl.DateTimeFormat,
-	nowMs: number,
+	clock: (ms: number) => string,
+	{ nowMs, resetCountdown }: View,
 ): string {
-	return window?.resetAt && window.resetAt > nowMs
-		? format.format(window.resetAt)
-		: "";
+	if (!window?.resetAt || window.resetAt <= nowMs) return "";
+	return resetCountdown
+		? timeLeft(window.resetAt - nowMs)
+		: clock(window.resetAt);
 }
 
 function bar(percent: number | null): string {
@@ -151,29 +166,28 @@ function windowLine(
 	label: string,
 	window: QuotaWindow | null | undefined,
 	percent: number | null,
-	nowMs: number,
+	view: View,
 ): string {
-	const reset =
-		window?.resetAt && window.resetAt > nowMs
-			? ` · resets ${fullDate(window.resetAt)}`
-			: "";
+	const when = resetLabel(window, fullDate, view);
+	const reset = when && ` · resets ${view.resetCountdown ? "in " : ""}${when}`;
 	const used = percent === null ? "unknown" : `${Math.round(percent)}%`;
 	return `--${label}: ${used}${reset} | ${PLAIN}`;
 }
 
-function accountLines(row: Row, nameWidth: number, nowMs: number): string[] {
+function accountLines(row: Row, nameWidth: number, view: View): string[] {
 	const { account, fiveHour, sevenDay } = row;
 	const { usage } = account;
+	const { nowMs } = view;
 	const name = clean(account.name).padEnd(nameWidth);
-	const fiveReset = resetLabel(usage.fiveHour, hhmm, nowMs).padEnd(5);
-	const sevenReset = resetLabel(usage.sevenDay, dayHhmm, nowMs);
+	const fiveReset = resetLabel(usage.fiveHour, hhmm.format, view).padEnd(5);
+	const sevenReset = resetLabel(usage.sevenDay, dayHhmm.format, view);
 	const line = `${name}  5h ${pct(fiveHour)} ${bar(fiveHour)} ${fiveReset}   7d ${pct(sevenDay)} ${bar(sevenDay)} ${sevenReset}`;
 	const lines = [
 		`${DOT[row.color]} ${line.trimEnd()} | ${MONO} color=${ROW_TEXT}`,
 		`--${clean(account.name)}: ${row.label} | ${PLAIN}`,
 		"-----",
-		windowLine("5h", usage.fiveHour, fiveHour, nowMs),
-		windowLine("7d", usage.sevenDay, sevenDay, nowMs),
+		windowLine("5h", usage.fiveHour, fiveHour, view),
+		windowLine("7d", usage.sevenDay, sevenDay, view),
 	];
 	for (const [model, window] of Object.entries(usage.weeklyByModel))
 		lines.push(
@@ -181,7 +195,7 @@ function accountLines(row: Row, nameWidth: number, nowMs: number): string[] {
 				`${clean(model)} 7d`,
 				window,
 				percentOf(window, nowMs, 168),
-				nowMs,
+				view,
 			),
 		);
 	const age = usage.fiveHour
@@ -200,6 +214,7 @@ function accountLines(row: Row, nameWidth: number, nowMs: number): string[] {
 export function renderMenubar(
 	{ cached, error }: MenubarSnapshot,
 	nowMs: number,
+	{ resetCountdown = false }: MenubarOptions = {},
 ): string[] {
 	if (!cached)
 		return [
@@ -236,11 +251,12 @@ export function renderMenubar(
 			`Last refresh failed (${clean(error)}), showing ${hhmm.format(fetchedAt)} data | size=11 color=${ORANGE} ${PLAIN}`,
 		);
 	lines.push("---");
-	for (const row of active) lines.push(...accountLines(row, nameWidth, nowMs));
+	const view = { nowMs, resetCountdown };
+	for (const row of active) lines.push(...accountLines(row, nameWidth, view));
 	if (inactive.length) {
 		lines.push("---", `Not serving | size=11 color=${GRAY}`);
 		for (const row of inactive)
-			lines.push(...accountLines(row, nameWidth, nowMs));
+			lines.push(...accountLines(row, nameWidth, view));
 	}
 	const names = new Set(rows.map((row) => clean(row.account.name)));
 	const notConnected = status.emails.filter(

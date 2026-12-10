@@ -193,6 +193,7 @@ export type ClientRoutingFileConfig = {
 	keep_claude_login?: boolean;
 	remote_control?: boolean;
 	pool_ssh_host?: string;
+	menubar_reset_countdown?: boolean;
 };
 
 export type ClientRoutingConfig = {
@@ -202,6 +203,7 @@ export type ClientRoutingConfig = {
 	keepClaudeLogin?: boolean;
 	remoteControl?: boolean;
 	poolSshHost?: string;
+	menubarResetCountdown?: boolean;
 };
 
 const BUILTIN_PROVIDER_CONFIG_BY_NAME = new Map<string, ProviderConfig>(
@@ -528,6 +530,9 @@ function sanitizeClientRouting(
 		POOL_SSH_HOST_PATTERN.test(value.pool_ssh_host)
 	) {
 		client.pool_ssh_host = value.pool_ssh_host;
+	}
+	if (typeof value.menubar_reset_countdown === "boolean") {
+		client.menubar_reset_countdown = value.menubar_reset_countdown;
 	}
 	return Object.keys(client).length > 0 ? client : undefined;
 }
@@ -921,6 +926,9 @@ function clientRouting(
 		...(client?.keep_claude_login === true && { keepClaudeLogin: true }),
 		...(client?.remote_control === false && { remoteControl: false }),
 		...(client?.pool_ssh_host && { poolSshHost: client.pool_ssh_host }),
+		...(client?.menubar_reset_countdown === true && {
+			menubarResetCountdown: true,
+		}),
 	};
 }
 

@@ -164,7 +164,9 @@ status script to the pool host over SSH (`ssh <pool_ssh_host> bun run -`), so
 it adds no HTTP route. The script reads the administrator key on the host and
 returns only account names, pool membership, 5h and 7d usage with their reset
 times, login-token state and the enrollment emails. The title shows how many
-pool accounts are under the usage cap in both windows. When a refresh fails, the
+pool accounts are under the usage cap in both windows. Reset times show as clock
+times; set `client.menubar_reset_countdown` to `true` to show the time left
+instead, counted when the menu last refreshed. When a refresh fails, the
 menu keeps the last status, marks it with ⚠ and says why. That last status is
 cached owner-only in `~/Library/Caches/agent-smith/menubar-status.json`.
 `uninstall` removes only the plugin this command wrote.

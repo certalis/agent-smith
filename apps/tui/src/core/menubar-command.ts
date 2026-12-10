@@ -146,6 +146,15 @@ async function loadSnapshot(deps: MenubarDeps): Promise<MenubarSnapshot> {
 	}
 }
 
+function resetCountdownEnabled(configPath: string): boolean {
+	try {
+		return readClientRouting(configPath).menubarResetCountdown === true;
+	} catch {
+		// loadSnapshot already shows why the config could not be read.
+		return false;
+	}
+}
+
 function pluginScript(binDirectories: string[]): string {
 	return `#!/bin/sh
 # <swiftbar.title>Agent Smith pool</swiftbar.title>
@@ -208,5 +217,6 @@ export async function runMenubarCommand(
 	if (command === "install") return install(deps);
 	if (command === "uninstall") return uninstall(deps);
 	const snapshot = await loadSnapshot(deps);
-	deps.log(renderMenubar(snapshot, deps.now()).join("\n"));
+	const options = { resetCountdown: resetCountdownEnabled(deps.configPath) };
+	deps.log(renderMenubar(snapshot, deps.now(), options).join("\n"));
 }
