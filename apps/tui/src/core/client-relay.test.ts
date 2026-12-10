@@ -1,6 +1,7 @@
 import { afterEach, expect, setSystemTime, test } from "bun:test";
 import {
 	type ClientRelay,
+	POOL_RESTART_WAIT_MS,
 	type RelayOptions,
 	type RelayRetry,
 	relayRetryFromEnv,
@@ -45,7 +46,10 @@ function relayTo(
 }
 
 /** Waits no real time: each wait moves the clock the budget reads. */
-function instantRetry(budgetMs = TRANSIENT_RETRY_BUDGET_MS) {
+function instantRetry(
+	budgetMs = TRANSIENT_RETRY_BUDGET_MS,
+	onWait: () => void = () => {},
+) {
 	const waits: number[] = [];
 	const logs: string[] = [];
 	const retry: RelayRetry = {
@@ -54,10 +58,28 @@ function instantRetry(budgetMs = TRANSIENT_RETRY_BUDGET_MS) {
 		wait: async (ms) => {
 			waits.push(ms);
 			setSystemTime(new Date(Date.now() + ms));
+			onWait();
 			return true;
 		},
 	};
 	return { retry, waits, logs };
+}
+
+const sum = (values: number[]) => values.reduce((total, ms) => total + ms, 0);
+
+const gatewayFailure = (status = 502, body = "Bad Gateway") =>
+	new Response(body, { status });
+
+function freePort(): number {
+	const probe = Bun.serve({
+		hostname: "127.0.0.1",
+		port: 0,
+		fetch: () => new Response(),
+	});
+	const { port } = probe;
+	probe.stop(true);
+	if (port === undefined) throw new Error("The probe server got no port");
+	return port;
 }
 
 const marked = (seconds: number, body = "refused") =>
@@ -122,19 +144,162 @@ test("relay sends a request body gzipped and streams the pool's reply back uncha
 	expect(new TextDecoder().decode(Bun.gunzipSync(received[0].body))).toBe(body);
 });
 
-test("relay forwards a request without a body as is and answers 502 when the pool is unreachable", async () => {
+test("relay forwards a request without a body as is", async () => {
 	const { relay, received } = relayTo(() => Response.json({ status: "ok" }));
 
 	expect((await fetch(`${relay.url}/pool-health`)).status).toBe(200);
 	expect(received[0].headers.get("content-encoding")).toBeNull();
 	expect(received[0].body).toHaveLength(0);
+});
 
-	const dead = startClientRelay("http://127.0.0.1:9");
+test("relay resends after a 502 and answers the session only with the resent request's success", async () => {
+	const { retry, waits, logs } = instantRetry();
+	const { relay, received } = relayTo(
+		(_req, index) => (index === 0 ? gatewayFailure() : new Response("served")),
+		{ retry },
+	);
+
+	const reply = await send(relay);
+
+	expect(reply.status).toBe(200);
+	expect(await reply.text()).toBe("served");
+	expect(received).toHaveLength(2);
+	expect(received[1].body).toEqual(received[0].body);
+	expect(received[1].headers.get("x-stainless-retry-count")).toBeNull();
+	expect(waits).toHaveLength(1);
+	expect(waits[0]).toBeLessThan(1_000);
+	expect(logs).toEqual([
+		expect.stringContaining(
+			"Pool answered POST /v1/pool/anthropic-messages/v1/messages with 502, likely restarting; resending in",
+		),
+	]);
+});
+
+test("relay resends after a refused connection until the pool listens again", async () => {
+	const port = freePort();
+	const bodies: string[] = [];
+	let isListening = false;
+	const { retry, waits, logs } = instantRetry(TRANSIENT_RETRY_BUDGET_MS, () => {
+		if (isListening) return;
+		isListening = true;
+		const pool = Bun.serve({
+			hostname: "127.0.0.1",
+			port,
+			async fetch(req) {
+				bodies.push(await req.text());
+				return new Response("served");
+			},
+		});
+		stops.push(() => pool.stop(true));
+	});
+	const relay = startClientRelay(`http://127.0.0.1:${port}`, {
+		compress: false,
+		retry,
+	});
+	stops.push(relay.stop);
+
+	const reply = await send(relay);
+
+	expect(reply.status).toBe(200);
+	expect(await reply.text()).toBe("served");
+	expect(bodies).toEqual(['{"messages":[]}']);
+	expect(waits).toHaveLength(1);
+	expect(logs).toEqual([
+		expect.stringContaining(
+			"Pool unreachable for POST /v1/pool/anthropic-messages/v1/messages (",
+		),
+	]);
+});
+
+test("relay backs off through four minutes of gateway failures, then answers the last one", async () => {
+	const { retry, waits } = instantRetry();
+	const { relay, received } = relayTo(
+		(_req, index) => gatewayFailure(502, `gateway ${index}`),
+		{ retry },
+	);
+
+	const reply = await send(relay);
+
+	expect(reply.status).toBe(502);
+	expect(await reply.text()).toBe(`gateway ${received.length - 1}`);
+	expect(received).toHaveLength(waits.length + 1);
+	expect(waits[1]).toBeGreaterThan(waits[0]);
+	expect(Math.max(...waits)).toBeLessThanOrEqual(11_000);
+	expect(sum(waits)).toBeLessThanOrEqual(POOL_RESTART_WAIT_MS);
+	expect(sum(waits)).toBeGreaterThan(POOL_RESTART_WAIT_MS - 11_000);
+});
+
+test("relay answers 502 once the pool stays unreachable for four minutes", async () => {
+	const { retry, waits } = instantRetry();
+	const dead = startClientRelay(`http://127.0.0.1:${freePort()}`, { retry });
 	stops.push(dead.stop);
+
+	const reply = await fetch(`${dead.url}/v1/messages`, {
+		method: "POST",
+		body: "{}",
+	});
+
+	expect(reply.status).toBe(502);
+	expect(await reply.json()).toMatchObject({
+		error: {
+			message: expect.stringContaining(
+				"Agent Smith relay could not reach the pool",
+			),
+		},
+	});
+	expect(sum(waits)).toBeLessThanOrEqual(POOL_RESTART_WAIT_MS);
+	expect(sum(waits)).toBeGreaterThan(POOL_RESTART_WAIT_MS - 11_000);
+});
+
+test("relay waits out gateway failures only inside a shorter overall budget", async () => {
+	const { retry, waits } = instantRetry(60_000);
+	const { relay } = relayTo(() => gatewayFailure(504), { retry });
+
+	expect((await send(relay)).status).toBe(504);
+	expect(sum(waits)).toBeLessThanOrEqual(60_000);
+});
+
+test("relay passes the pool's own unmarked JSON 503 straight to the session", async () => {
+	const { retry, waits } = instantRetry();
+	const { relay, received } = relayTo(
+		() =>
+			Response.json(
+				{ error: "No eligible account available for this provider" },
+				{ status: 503 },
+			),
+		{ retry },
+	);
+
+	const reply = await send(relay);
+
+	expect(reply.status).toBe(503);
+	expect(await reply.json()).toEqual({
+		error: "No eligible account available for this provider",
+	});
+	expect(received).toHaveLength(1);
+	expect(waits).toEqual([]);
+});
+
+test("relay keeps a marked refusal's own wait and retry count between gateway failures", async () => {
+	const { retry, waits } = instantRetry();
+	const { relay, received } = relayTo(
+		(_req, index) =>
+			[gatewayFailure(503), marked(10), gatewayFailure()][index] ??
+			new Response("served"),
+		{ retry },
+	);
+
+	const reply = await send(relay);
+
+	expect(await reply.text()).toBe("served");
 	expect(
-		(await fetch(`${dead.url}/v1/messages`, { method: "POST", body: "{}" }))
-			.status,
-	).toBe(502);
+		received.map((request) => request.headers.get("x-stainless-retry-count")),
+	).toEqual([null, null, "1", "1"]);
+	expect(waits).toHaveLength(3);
+	expect(waits[0]).toBeLessThan(1_000);
+	expect(waits[1]).toBeGreaterThanOrEqual(10_000);
+	expect(waits[1]).toBeLessThanOrEqual(11_000);
+	expect(waits[2]).toBeLessThan(1_000);
 });
 
 test("relay sends a plain body when compression is off", async () => {
@@ -215,13 +380,16 @@ test("relay answers with the last marked refusal once the next wait would pass i
 	expect(waits).toHaveLength(2);
 });
 
-test("relay stops waiting and resends nothing once the session disconnects", async () => {
+test.each([
+	["a marked refusal", () => marked(30)],
+	["a gateway failure", () => gatewayFailure()],
+])("relay stops waiting out %s and resends nothing once the session disconnects", async (_name, refusal) => {
 	let sawDisconnect: () => void = () => {};
 	const disconnected = new Promise<void>((resolve) => {
 		sawDisconnect = resolve;
 	});
 	const session = new AbortController();
-	const { relay, received } = relayTo(() => marked(30), {
+	const { relay, received } = relayTo(refusal, {
 		retry: {
 			budgetMs: TRANSIENT_RETRY_BUDGET_MS,
 			logger: { info: () => session.abort() },
