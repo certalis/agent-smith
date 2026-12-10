@@ -186,6 +186,9 @@ shared-pool use. The launchers read it each time Claude Code or Codex starts:
   `agent-smith menubar` to read the pool's status. It must start with a letter,
   digit or underscore and contain only letters, digits, `.`, `_`, `-` and one
   `@`; other values are ignored.
+- `menubar_reset_countdown`: `false` by default. Only literal `true` makes
+  `agent-smith menubar` show the time left until each 5h and 7d reset
+  (`45m`, `4h15m`, `6d23h`) instead of the clock time it happens.
 
 The agents service and a development caller use the same two values: an origin
 and a forwarding key. On the agents service they are environment settings; on a

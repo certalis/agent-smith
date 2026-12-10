@@ -136,6 +136,19 @@ describe("menubar render", () => {
 		expect(f.output[1]).toContain("Last refresh failed (timed out)");
 	});
 
+	it("replaces reset times with countdowns only when the config opts in", async () => {
+		const optedIn = fixture({
+			pool_ssh_host: HOST,
+			menubar_reset_countdown: true,
+		});
+		await optedIn.run("render", { fetchStatus: async () => STATUS });
+		expect(optedIn.output[0]).toContain("--5h: 10% · resets in 1m");
+
+		const byDefault = fixture();
+		await byDefault.run("render", { fetchStatus: async () => STATUS });
+		expect(byDefault.output[0]).not.toContain("resets in");
+	});
+
 	it("tells the user which setting is missing", async () => {
 		const f = fixture({});
 		await f.run("render");

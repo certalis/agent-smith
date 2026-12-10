@@ -56,6 +56,7 @@ describe("provider configuration", () => {
 				proxy_key_file: "/tmp/agent-smith.key",
 				keep_claude_login: true,
 				remote_control: false,
+				menubar_reset_countdown: true,
 			},
 		});
 
@@ -65,7 +66,18 @@ describe("provider configuration", () => {
 			proxyKeyFile: "/tmp/agent-smith.key",
 			keepClaudeLogin: true,
 			remoteControl: false,
+			menubarResetCountdown: true,
 		});
+	});
+
+	it.each([
+		["missing", {}],
+		["explicitly off", { menubar_reset_countdown: false }],
+		["invalid truthy value", { menubar_reset_countdown: "true" }],
+	])("keeps menu bar reset countdowns off unless literally true: %s", (_name, client) => {
+		expect(
+			configFrom({ client }).getClientRouting().menubarResetCountdown,
+		).toBeUndefined();
 	});
 
 	it.each([
