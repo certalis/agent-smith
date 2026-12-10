@@ -242,14 +242,31 @@ relay, the [Remote Control](#remote-control-mode) proxy and the headless relay
 below. A marked refusal always arrives before any answer byte, so the relay
 drops it, waits the marked seconds plus up to 10% jitter, and resends the same
 buffered request, adding one to `x-stainless-retry-count` each time so the
-pool's admission delay grows. The session sees only the final answer: a
-success, an unmarked error, or the last marked refusal once the next wait would
-pass the budget of 30 minutes per request (`AGENT_SMITH_RELAY_RETRY_BUDGET_SECONDS`
-changes it). A session that disconnects stops the wait at once. Claude Code's
+pool's admission delay grows.
+
+The relay also waits out a pool that is restarting. While a deploy or config
+change restarts the single instance, Render's proxy answers 502 within
+milliseconds, and the edge answers 502 when its private transport fails. So an
+unmarked 502, 503 or 504, or a connection that fails before any response
+header, gets the same buffered request resent after 0.5 s, then 1, 2, 4, 8 and
+at most 10 s, each plus up to 10% jitter, for up to 4 minutes from the first
+such failure in a row; `x-stainless-retry-count` stays as the session sent it.
+The pool's own unmarked 503s are JSON and
+[final](load-balancing.md#refusals-a-wait-clears), such as `No eligible account
+available for this provider`, so they reach the session at once.
+
+The session sees only the final answer: a success, an unmarked error, the last
+marked refusal once the next wait would pass the budget of 30 minutes per
+request (`AGENT_SMITH_RELAY_RETRY_BUDGET_SECONDS` changes it), or the last
+gateway failure (a 502 when the pool never answered) once the next wait would
+pass 4 minutes or that budget. A response whose headers reached the session is
+never resent. A session that disconnects stops the wait at once. Claude Code's
 own request timeout (`API_TIMEOUT_MS`) can end a longer wait first.
 
 Each wait is logged as `Pool refused POST <path> with <status> for now;
-resending in <n>s`: in a wrapped session to `agent-smith-logs/app.log` in the
+resending in <n>s`, or for a restart `Pool answered POST <path> with <status>,
+likely restarting; …` and `Pool unreachable for POST <path> (<reason>), likely
+restarting; …`: in a wrapped session to `agent-smith-logs/app.log` in the
 system temporary directory (and the terminal with `AGENT_SMITH_DEBUG=1`), so
 the session's screen stays clean; by the headless relay to standard output.
 
@@ -273,7 +290,8 @@ It runs until stopped.
 The pool's marker and the client's retries ship separately: deploy the pool
 (and its edge) first, then publish the client. Either side alone behaves as
 before: an older pool sends no marker, and an older client passes marked
-refusals to the session unread.
+refusals to the session unread. Waiting out a restart needs nothing from the
+pool: publishing the client is enough.
 
 ## Configure and prove
 

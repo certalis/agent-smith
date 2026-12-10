@@ -133,8 +133,9 @@ Runs the client relay alone, for a host whose Claude Code sessions run without
 the wrapper or a terminal: point their `ANTHROPIC_BASE_URL` at the printed
 loopback URL plus the pool path, such as
 `http://127.0.0.1:18080/v1/pool/anthropic-messages`. It waits out the pool's
-[marked refusals](https-edge.md#waiting-out-a-busy-pool) for those sessions,
-holds no key (each session sends its own) and runs until stopped.
+[marked refusals and restarts](https-edge.md#waiting-out-a-busy-pool) for
+those sessions, holds no key (each session sends its own) and runs until
+stopped.
 
 A host that installs the package without its optional native packages (`bun install --omit optional`)
 cannot load the terminal UI that `agent-smith` starts with: run the UI-free entry instead,

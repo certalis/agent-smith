@@ -16,6 +16,11 @@ const UNFORWARDED_REQUEST_HEADERS = [
 /** How long one request may wait out pool refusals marked transient before the session gets the last one. */
 export const TRANSIENT_RETRY_BUDGET_MS = 30 * 60_000;
 export const RETRY_BUDGET_ENV = "AGENT_SMITH_RELAY_RETRY_BUDGET_SECONDS";
+/** How long one request waits out a restarting pool, from the first failure in a row, inside the budget above. */
+export const POOL_RESTART_WAIT_MS = 4 * 60_000;
+const FIRST_RESTART_BACKOFF_MS = 500;
+const MAX_RESTART_BACKOFF_MS = 10_000;
+const GATEWAY_FAILURE_STATUSES = new Set([502, 503, 504]);
 const MAX_JITTER_RATIO = 0.1;
 /** The pool lengthens its admission retry delay with this count; see docs/load-balancing.md. */
 const CLIENT_RETRY_COUNT_HEADER = "x-stainless-retry-count";
@@ -87,34 +92,64 @@ function clientRetryCount(headers: Headers): number {
 	return /^\d+$/.test(count) ? Number(count) : 0;
 }
 
-/** Answers an unreachable upstream with an Anthropic-shaped error, which Claude Code shows and retries. */
+const withJitter = (ms: number) =>
+	Math.round(ms * (1 + Math.random() * MAX_JITTER_RATIO));
+
+const restartBackoffMs = (failures: number) =>
+	Math.min(FIRST_RESTART_BACKOFF_MS * 2 ** failures, MAX_RESTART_BACKOFF_MS);
+
+/** The pool's own unmarked 503 is JSON and final (docs/load-balancing.md « Refusals a wait clears »). */
+function isGatewayFailure(response: Response): boolean {
+	if (!GATEWAY_FAILURE_STATUSES.has(response.status)) return false;
+	const isJson = response.headers.get("content-type")?.includes("json");
+	return response.status !== 503 || !isJson;
+}
+
+type UpstreamAttempt = { response: Response } | { unreachable: string };
+
+async function attemptUpstream(
+	target: string,
+	init: RequestInit,
+): Promise<UpstreamAttempt> {
+	try {
+		const upstream = await fetch(target, { ...init, redirect: "manual" });
+		return { response: withSanitizedProxyHeaders(upstream) };
+	} catch (error) {
+		return {
+			unreachable: error instanceof Error ? error.message : String(error),
+		};
+	}
+}
+
+/** An Anthropic-shaped error, which Claude Code shows and retries. */
+function unreachableResponse(unreachable: string, reason: string): Response {
+	return Response.json(
+		{
+			type: "error",
+			error: { type: "api_error", message: `${unreachable}: ${reason}` },
+		},
+		{ status: 502 },
+	);
+}
+
 export async function fetchUpstream(
 	target: string,
 	init: RequestInit,
 	unreachable: string,
 ): Promise<Response> {
-	try {
-		const upstream = await fetch(target, { ...init, redirect: "manual" });
-		return withSanitizedProxyHeaders(upstream);
-	} catch (error) {
-		const reason = error instanceof Error ? error.message : String(error);
-		return Response.json(
-			{
-				type: "error",
-				error: { type: "api_error", message: `${unreachable}: ${reason}` },
-			},
-			{ status: 502 },
-		);
-	}
+	const attempt = await attemptUpstream(target, init);
+	return "response" in attempt
+		? attempt.response
+		: unreachableResponse(unreachable, attempt.unreachable);
 }
 
 /**
  * Sends one client request to the pool, by default with a gzip body: a managed
  * host's firewall reads plain JSON bodies and blocks conversations that quote
  * shell commands (docs/https-edge.md « Compressed request bodies »). A refusal
- * the pool marks transient arrives before any answer byte, so the relay resends
- * the same request after the marked delay and the session sees only the final
- * answer (docs/https-edge.md « Waiting out a busy pool »).
+ * the pool marks transient, a gateway failure and a failed connection all
+ * arrive before any answer byte, so the relay resends the same request and the
+ * session sees only the final answer (docs/https-edge.md « Waiting out a busy pool »).
  */
 export async function relayToPool(
 	req: Request,
@@ -126,28 +161,61 @@ export async function relayToPool(
 	const wait = retry.wait ?? waitUnlessAborted;
 	const deadline = Date.now() + retry.budgetMs;
 	const clientRetries = clientRetryCount(headers);
+	const route = `${req.method} ${new URL(target).pathname}`;
+	let markedResends = 0;
+	let restartFailures = 0;
+	let restartDeadline = deadline;
 	for (let resends = 1; ; resends++) {
-		const response = await fetchUpstream(
-			target,
-			{ method: req.method, headers, body, signal: req.signal },
-			"Agent Smith relay could not reach the pool",
+		const attempt = await attemptUpstream(target, {
+			method: req.method,
+			headers,
+			body,
+			signal: req.signal,
+		});
+		const response =
+			"response" in attempt
+				? attempt.response
+				: unreachableResponse(
+						"Agent Smith relay could not reach the pool",
+						attempt.unreachable,
+					);
+		const markedSeconds = transientRetryAfterSeconds(response.headers);
+		const isRestarting =
+			markedSeconds === null &&
+			("unreachable" in attempt || isGatewayFailure(response));
+		if (markedSeconds === null && !isRestarting) return response;
+		if (restartFailures === 0 && isRestarting)
+			restartDeadline = Math.min(deadline, Date.now() + POOL_RESTART_WAIT_MS);
+		const delayMs = withJitter(
+			markedSeconds === null
+				? restartBackoffMs(restartFailures)
+				: markedSeconds * 1000,
 		);
-		const seconds = transientRetryAfterSeconds(response.headers);
-		if (seconds === null) return response;
-		const delayMs = Math.round(
-			seconds * 1000 * (1 + Math.random() * MAX_JITTER_RATIO),
-		);
-		if (req.signal.aborted || Date.now() + delayMs > deadline) return response;
+		const stopAt = isRestarting ? restartDeadline : deadline;
+		if (req.signal.aborted || Date.now() + delayMs > stopAt) return response;
 		await response.body?.cancel();
+		const waitFor = `resending in ${Math.ceil(delayMs / 1000)}s (resend ${resends})`;
 		retry.logger.info(
-			`Pool refused ${req.method} ${new URL(target).pathname} with ${response.status} for now; resending in ${Math.ceil(delayMs / 1000)}s (resend ${resends})`,
+			"unreachable" in attempt
+				? `Pool unreachable for ${route} (${attempt.unreachable}), likely restarting; ${waitFor}`
+				: isRestarting
+					? `Pool answered ${route} with ${response.status}, likely restarting; ${waitFor}`
+					: `Pool refused ${route} with ${response.status} for now; ${waitFor}`,
 		);
 		if (!(await wait(delayMs, req.signal)))
 			return new Response(null, {
 				status: response.status,
 				headers: response.headers,
 			});
-		headers.set(CLIENT_RETRY_COUNT_HEADER, String(clientRetries + resends));
+		if (isRestarting) restartFailures++;
+		else {
+			restartFailures = 0;
+			markedResends++;
+			headers.set(
+				CLIENT_RETRY_COUNT_HEADER,
+				String(clientRetries + markedResends),
+			);
+		}
 	}
 }
 
