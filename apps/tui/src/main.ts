@@ -14,6 +14,7 @@ import * as tuiCore from "./core";
 import { parseArgs } from "./core";
 import { runClientCommand } from "./core/client-command";
 import { runMenubarCommand } from "./core/menubar-command";
+import { runRelayCommand } from "./core/relay-command";
 import { POC_NOTICE } from "./poc-notice";
 
 function printPocNotice() {
@@ -100,6 +101,11 @@ async function main() {
 		await runMenubarCommand(process.argv.slice(3));
 		return;
 	}
+	if (process.argv[2] === "relay") {
+		runRelayCommand(process.argv.slice(3));
+		await new Promise(() => {});
+		return;
+	}
 	// Initialize DI container and services
 	container.registerInstance(SERVICE_KEYS.Config, new Config());
 	container.registerInstance(SERVICE_KEYS.Logger, new Logger("TUI"));
@@ -124,6 +130,7 @@ Usage: agent-smith [options]
        agent-smith install-client
        agent-smith config rewrite [<old.json> <new.json>]
        agent-smith client on|off|status [--raw]
+       agent-smith relay <pool-origin> [--port <number>]
        agent-smith menubar install|uninstall|render
 
 Options:

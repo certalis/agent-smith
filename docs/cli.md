@@ -123,6 +123,19 @@ current settings without reinstalling anything. Off uses the native client
 login and does not read the pool key. Status prints readable text; add `--raw`
 for JSON. These commands do not start a server or create a pool database.
 
+### Headless Relay
+
+```bash
+agent-smith relay <pool-origin> [--port <number>]
+```
+
+Runs the client relay alone, for a host whose Claude Code sessions run without
+the wrapper or a terminal: point their `ANTHROPIC_BASE_URL` at the printed
+loopback URL plus the pool path, such as
+`http://127.0.0.1:18080/v1/pool/anthropic-messages`. It waits out the pool's
+[marked refusals](https-edge.md#waiting-out-a-busy-pool) for those sessions,
+holds no key (each session sends its own) and runs until stopped.
+
 ### Pool Usage in the macOS Menu Bar
 
 Operators with SSH access to the standalone pool host can watch the shared

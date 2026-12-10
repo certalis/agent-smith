@@ -17,7 +17,12 @@ import {
 } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fetchUpstream, forwardedHeaders, relayToPool } from "./client-relay";
+import {
+	fetchUpstream,
+	forwardedHeaders,
+	relayRetryFromEnv,
+	relayToPool,
+} from "./client-relay";
 
 export const INTERCEPTED_HOST = "api.anthropic.com";
 export const FORWARD_PROXY_USER = "agent-smith";
@@ -298,6 +303,7 @@ export async function startForwardProxy(
 		"",
 	);
 	const pool = options.poolUrl.replace(/\/+$/, "");
+	const retry = relayRetryFromEnv();
 	// A loopback port would let any local user spend the device key without the proxy password.
 	const socketDir = mkdtempSync(join(tmpdir(), "agent-smith-proxy-"));
 	const interceptSocket = join(socketDir, "tls.sock");
@@ -313,6 +319,7 @@ export async function startForwardProxy(
 					req,
 					`${pool}${path}`,
 					poolHeaders(req.headers, options.deviceKey),
+					{ retry },
 				);
 			if (req.headers.get("upgrade")?.toLowerCase() === "websocket") {
 				const relay = webSocketRelay(
