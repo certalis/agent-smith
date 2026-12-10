@@ -1767,6 +1767,7 @@ it("updates separate provider pool and routing endpoints without exposing privat
 					caller_weekly_max_usage: { box: 0.7 },
 					caller_night_pacing: { box: { time_zone: "Asia/Tokyo" } },
 					owner_devices_by_email: { "dev@example.test": ["dev-laptop"] },
+					daily_paced_emails: ["paced@example.test"],
 				},
 			},
 		},
@@ -1790,6 +1791,8 @@ it("updates separate provider pool and routing endpoints without exposing privat
 	expect(poolText).not.toContain("dev@example.test");
 	expect(poolText).not.toContain("dev-laptop");
 	expect(poolText).not.toContain("ownerDevicesByEmail");
+	expect(poolText).not.toContain("paced@example.test");
+	expect(poolText).not.toContain("dailyPacedEmails");
 	const poolUpdate = await apiRequest(
 		router,
 		"POST",
@@ -1803,6 +1806,7 @@ it("updates separate provider pool and routing endpoints without exposing privat
 		callerWeeklyMaxUsage: { box: 0.7 },
 		callerNightPacing: { box: { timeZone: "Asia/Tokyo" } },
 		ownerDevicesByEmail: { "dev@example.test": ["dev-laptop"] },
+		dailyPacedEmails: ["paced@example.test"],
 	});
 	const routing = await apiRequest(router, "GET", "/api/config/routing");
 	expect(routing.status).toBe(200);

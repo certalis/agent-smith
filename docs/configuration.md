@@ -85,6 +85,7 @@ The configuration file is stored at:
         "caller_weekly_max_usage": {},
         "caller_night_pacing": {},
         "owner_devices_by_email": {},
+        "daily_paced_emails": [],
         "quota_probe_seconds": 0,
         "window_warmup": {
           "enabled": false,
@@ -407,9 +408,10 @@ Unknown or invalid fields in a management update are rejected.
 | `max_usage_by_email` | `{}` | Private per-enrolled-email non-weekly ceilings, greater than zero and at most `1`; the lower of this and `max_usage` applies. |
 | `weekly_max_usage` | `0.95` | Weekly hard ceiling, greater than zero and at most `1`. A [thread continuation](load-balancing.md#affinity-and-failover) on its own seat is not held by it. |
 | `weekly_max_usage_by_email` | `{}` | Private per-enrolled-email weekly ceilings, up to `1`. |
-| `caller_weekly_max_usage` | `{}` | Private registered-device weekly ceilings; an eligibility rule, not a usage meter. A value may name another device in the map that holds a number, to share its ceiling. |
-| `caller_night_pacing` | `{}` | Private registered-device night policies that replace the device's weekly ceiling at night ([Night pacing](#night-pacing)). |
-| `owner_devices_by_email` | `{}` | Private owner-only accounts: enrolled email → registered device names allowed to use that account. |
+| `caller_weekly_max_usage` | `{}` | Private registered-device weekly ceilings; an eligibility rule, not a usage meter. A value may name another device in the map that holds a number, to share its ceiling. It does not hold on an account reserved to that device. |
+| `caller_night_pacing` | `{}` | Private registered-device night policies that replace the device's weekly ceiling at night ([Night pacing](#night-pacing)). They do not hold on an account reserved to that device. |
+| `owner_devices_by_email` | `{}` | Private owner-only accounts: enrolled email → registered device names allowed to use that account, which those devices use first. |
+| `daily_paced_emails` | `[]` | Private enrolled emails whose accounts may use one more seventh of their weekly window each day ([daily pace](load-balancing.md#daily-pace)). |
 | `admission.cap` | `5` | Per-account active-request limit. |
 | `admission.queue_limit` | `25` | Per-account FIFO queue limit. |
 | `admission.wait_ms` | `30000` | Maximum admission wait. |
@@ -418,10 +420,10 @@ Unknown or invalid fields in a management update are rejected.
 | `block_when_all_full` | `true` | When false, allow one real revalidation per minute when full; it may spend extra usage. |
 
 Email overrides use private enrollment contacts and do not add accounts or
-resume paused accounts. `GET /api/config/providers/<name>/pool` omits the five
-private maps. POST preserves omitted top-level fields; supplying `admission` replaces that
+resume paused accounts. `GET /api/config/providers/<name>/pool` omits the six
+private maps and lists. POST preserves omitted top-level fields; supplying `admission` replaces that
 nested object. A POST that creates the block saves `enabled: false` unless it
-sends `enabled`, so tuning a provider never turns its sharing on. Use an explicit empty object to clear a private map. The corresponding `DELETE` removes the
+sends `enabled`, so tuning a provider never turns its sharing on. Use an explicit empty object to clear a private map, and an empty array to clear `daily_paced_emails`. The corresponding `DELETE` removes the
 pool block. Changes apply live.
 
 `owner_devices_by_email` keeps a developer's own subscription in the pool for
@@ -434,6 +436,25 @@ no device name, so they never reach it. Every other caller skips that account
 as if it were capped; when no other seat has room they get the pool's usual
 `429` with the nearest reset of the seats they may use. Each email needs at
 least one device, and one invalid or duplicate entry rejects the whole map.
+A listed device uses its own account before the shared ones, and its
+`caller_weekly_max_usage` and `caller_night_pacing` do not hold there
+([owner-only seats](load-balancing.md#provider-pools-opt-in)).
+
+`daily_paced_emails` spreads an account's week over its seven days, for
+example to reserve a whole subscription to an unattended device without it
+spending the week in two days:
+
+```json
+{
+  "owner_devices_by_email": { "box@example.test": ["agents-box"] },
+  "daily_paced_emails": ["box@example.test"]
+}
+```
+
+On day n of its weekly window, the account serves every caller up to n/7 of
+that window ([daily pace](load-balancing.md#daily-pace)). Emails are matched
+like the per-email maps, and one invalid or duplicate entry rejects the whole
+list.
 
 #### Night pacing
 

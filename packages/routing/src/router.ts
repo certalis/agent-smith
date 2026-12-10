@@ -509,7 +509,10 @@ function toCents(value: number): number {
 	return Math.round(value * 100) / 100;
 }
 
-/** Null unless the caller has a night policy on a provider it may reach; API-key credit is not counted yet. */
+/**
+ * Null unless the caller has a night policy or a seat of its own on a provider
+ * it may reach; API-key credit is not counted yet.
+ */
 function callerNightBudget(statuses: ProviderStatus[], now: number) {
 	const budgets = statuses.flatMap((status) =>
 		status.nightBudget ? [status.nightBudget] : [],
@@ -518,10 +521,15 @@ function callerNightBudget(statuses: ProviderStatus[], now: number) {
 	const seatsCostEq = toCents(
 		budgets.reduce((sum, budget) => sum + budget.seatsCostEq, 0),
 	);
+	const ownSeatsCostEq = toCents(
+		budgets.reduce((sum, budget) => sum + budget.ownSeatsCostEq, 0),
+	);
+	const creditsCostEq = 0;
 	return {
-		costEq: seatsCostEq,
-		creditsCostEq: 0,
+		costEq: toCents(creditsCostEq + seatsCostEq + ownSeatsCostEq),
+		creditsCostEq,
 		seatsCostEq,
+		ownSeatsCostEq,
 		night: budgets.some((budget) => budget.night),
 		computedAtMs: now,
 	};

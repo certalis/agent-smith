@@ -771,16 +771,17 @@ test("caller status sums a night budget over reachable providers only when asked
 				await getCallerPoolStatus({
 					...input,
 					providers: providersWith(
-						{ night: false, seatsCostEq: 5.333 },
+						{ night: false, seatsCostEq: 5.333, ownSeatsCostEq: 0.104 },
 						undefined,
-						{ night: true, seatsCostEq: 2.004 },
+						{ night: true, seatsCostEq: 2.004, ownSeatsCostEq: 1.2 },
 					),
 				})
 			)?.nightBudget,
 		).toEqual({
-			costEq: 7.34,
+			costEq: 8.64,
 			creditsCostEq: 0,
 			seatsCostEq: 7.34,
+			ownSeatsCostEq: 1.3,
 			night: true,
 			computedAtMs: now,
 		});
@@ -792,6 +793,7 @@ test("caller status sums a night budget over reachable providers only when asked
 					providers: providersWith(undefined, {
 						night: true,
 						seatsCostEq: 1,
+						ownSeatsCostEq: 1,
 					}),
 				})
 			)?.nightBudget,
@@ -800,7 +802,11 @@ test("caller status sums a night budget over reachable providers only when asked
 			await getCallerPoolStatus({
 				...input,
 				route: { ...route, readNightBudget: false },
-				providers: providersWith({ night: true, seatsCostEq: 1 }),
+				providers: providersWith({
+					night: true,
+					seatsCostEq: 1,
+					ownSeatsCostEq: 1,
+				}),
 			}),
 		).not.toHaveProperty("nightBudget");
 	} finally {

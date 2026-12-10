@@ -25,7 +25,8 @@ For a request, the proxy:
 3. orders the remaining accounts by configured `priority`, then by the nearest
    applicable weekly reset — an order that does not move with usage, so
    unpinned traffic stays on its account (a night-paced device first takes
-   the seats whose week it should [use up](#night-pacing)); and
+   the seats whose week it should [use up](#night-pacing), and a device then
+   takes the [seats reserved to it](#provider-pools-opt-in)); and
 4. hands that ordered list to the compatibility-named `SessionStrategy`, which
    currently only filters unavailable accounts.
 
@@ -113,11 +114,39 @@ turned off. Fleet-wide answers (the full-fleet alert and
 owner can use it. The daily window warm-up still starts its 5-hour window, and
 the quota probe still reads it.
 
+A listed device uses its own seat first: its new conversations and its
+fallback order take that seat before the shared ones, `priority` and usage
+included. A conversation already pinned to a shared seat stays there, and a
+night-paced device still takes first the quota it should
+[use up](#night-pacing) tonight, which is lost otherwise while its own seat's
+allowance carries over. The device's own ceilings, `caller_weekly_max_usage`
+and [night pacing](#night-pacing), exist to leave other people's seats to them,
+so they do not hold on its own seat: there it is held only by the seat's caps
+(`weekly_max_usage` or its `weekly_max_usage_by_email` entry, `max_usage` and
+`max_usage_by_email`, the fleet threshold and its [daily pace](#daily-pace))
+and the upstream's limit. Its ceilings still hold on every shared seat.
+
+### Daily pace
+
+`daily_paced_emails` spreads an enrolled account's weekly window over its seven
+days. On day n of the window, counted in 24-hour steps from its start (seven
+days before its reset), weekends included, the account serves up to n/7 of that
+window: 1/7 on the first day, all of it on the seventh. Days left unused carry
+over. The pace is one more ceiling, combined with every other cap by the lowest
+and held for every caller of the seat, a [thread continuation](#affinity-and-failover)
+included. It applies to each weekly window the requested model uses; a seat
+without a weekly reading, or whose weekly reset passed without a fresh one, is
+not held by it. A seat held only by its pace serves again at the next step
+whose allowance exceeds its use, not at the weekly reset: that step is the
+`retryAtMs` of the pool status and the reset a `429` names.
+
 ### Night pacing
 
 `caller_night_pacing` paces one named device's use of the seats at night
-([options](configuration.md#night-pacing)). By day nothing changes. At night,
-the device's `caller_weekly_max_usage` gives way to each seat's night target:
+([options](configuration.md#night-pacing)). By day nothing changes. A seat
+reserved to the device in `owner_devices_by_email` is never night-paced: none
+of the rules below hold there. At night, the device's
+`caller_weekly_max_usage` gives way to each other seat's night target:
 
 - The seat's weekly window is the seven days before its reset. Its expected
   use is the share of that window's working time already elapsed, and its
@@ -131,7 +160,7 @@ the device's `caller_weekly_max_usage` gives way to each seat's night target:
   ordinary target applies.
 - Such a seat also comes first: the device's new conversations and its
   fallback order take the seat with the soonest such reset before every other
-  eligible seat, `priority` included. A seat at its cap, or an owner-only seat
+  eligible seat, its own seats and `priority` included. A seat at its cap, or an owner-only seat
   the device is not listed for, stays ineligible, and a conversation already
   pinned to another seat stays there.
 - The device may start a request on the seat while its weekly use is below
@@ -151,11 +180,15 @@ the night runs every day, and a holiday counts as a working day.
 
 The device's pool status, read with `nightBudget=1`, also reports
 `nightBudget`, what it may still spend tonight in cost-equivalent USD
-([caller pool capacity](api-http.md#caller-pool-capacity)): for each pooled
-seat, the points left under both its night target and its weekly cap
-(`weekly_max_usage`, or its `weekly_max_usage_by_email` entry), priced at its own
-recorded cost per weekly point in the current window. API-key credit is not
-counted yet. A seat with under five points of recorded use is priced at
+([caller pool capacity](api-http.md#caller-pool-capacity)): for each shared
+pooled seat, the points left under both its night target and its weekly cap
+(`weekly_max_usage`, or its `weekly_max_usage_by_email` entry, and its
+[daily pace](#daily-pace)), priced at its own recorded cost per weekly point in
+the current window, as `seatsCostEq`. Each seat reserved to the device counts
+apart, at any hour, as `ownSeatsCostEq`: the points left under its own weekly
+caps alone, its daily pace included, priced the same way. A device with a
+reserved seat gets this budget even without a night policy. API-key credit is
+not counted yet. A seat with under five points of recorded use is priced at
 the median of the other seats. Use made outside this proxy raises a seat's
 weekly use but not its recorded cost, so the estimate errs low.
 

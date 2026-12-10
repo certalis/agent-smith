@@ -33,6 +33,8 @@ export interface CallerNightBudget {
 	costEq: number;
 	creditsCostEq: number;
 	seatsCostEq: number;
+	/** The seats reserved to the caller, at any hour; already in `costEq`. */
+	ownSeatsCostEq: number;
 	night: boolean;
 	computedAtMs: number;
 }
@@ -42,7 +44,8 @@ export interface CallerPoolStatus extends PoolStatus {
 	pool: ProviderWire;
 	/**
 	 * Present only when the read asks for it with `nightBudget=1`, since it sums
-	 * a week of cost per seat; null then when the caller has no night policy on the pool.
+	 * a week of cost per seat; null then when the caller has neither a night
+	 * policy nor a seat of its own on the pool.
 	 */
 	nightBudget?: CallerNightBudget | null;
 }

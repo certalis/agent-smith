@@ -361,9 +361,10 @@ returns 401 and is never echoed:
   "holdSeconds": 0,
   "admissionWaitMs": 1000,
   "nightBudget": {
-    "costEq": 112.5,
+    "costEq": 140.75,
     "creditsCostEq": 0,
     "seatsCostEq": 112.5,
+    "ownSeatsCostEq": 28.25,
     "night": true,
     "computedAtMs": 1764709200000
   }
@@ -373,7 +374,8 @@ returns 401 and is never echoed:
 `provider` is the pool's first provider. Its allowlisted seats count under the
 caller's `caller_weekly_max_usage` ceiling, or at night under its
 [night pacing](load-balancing.md#night-pacing); an owner-only seat in
-`owner_devices_by_email` counts only for a device listed for it. When the caller has
+`owner_devices_by_email` counts only for a device listed for it, and for that
+device under the seat's own caps alone. When the caller has
 `routing.callers.<device>.allow_fallbacks: true`, every later provider of the pool counts
 too, as that caller's requests reach them: allowlisted seats, and API-key
 accounts that are neither paused nor cooling. `eligibleAccounts` is the total
@@ -388,13 +390,18 @@ or API-key accounts, so `eligibleAccounts` can be nonzero when it is false.
 (`?pool=anthropic-messages&nightBudget=1`): it sums a week of recorded cost for
 every seat, so a scheduler that polls should ask for it only when it sizes a
 night batch. When asked for, it is null unless a provider this caller reaches has a
-`caller_night_pacing` policy for it. Otherwise it is an estimate, in
-cost-equivalent USD rounded to cents, of what the caller may still spend under
-its night targets: `seatsCostEq` is the seats' remaining night headroom priced
-at their recorded cost per weekly point, `creditsCostEq` the credit left on the
-reachable API keys, and `costEq` their sum. API-key credit is not counted yet,
-so `creditsCostEq` is 0. `night` says whether the caller is in its night hours;
-by day the figures preview the targets as they stand. `computedAtMs` is when
+`caller_night_pacing` policy for it or a seat reserved to it in
+`owner_devices_by_email`. Otherwise it is an estimate, in
+cost-equivalent USD rounded to cents, of what the caller may still spend:
+`seatsCostEq` is the shared seats' remaining night headroom under its night
+targets, its reserved seats left out, priced at their recorded cost per weekly
+point; `ownSeatsCostEq` is the headroom of the seats reserved to it under their
+own weekly caps alone, [daily pace](load-balancing.md#daily-pace) included, at
+any hour, priced the same way; `creditsCostEq` is the credit left on the
+reachable API keys, and `costEq` the sum of the three. API-key credit is not
+counted yet, so `creditsCostEq` is 0. `night` says whether the caller is in its
+night hours, and is false without a night policy; by day `seatsCostEq` previews
+the night targets as they stand. `computedAtMs` is when
 the estimate was made, in epoch milliseconds. An unknown
 wire, an empty/overlong model, a model no route provider serves, or `pool`
 together with `provider` returns 400.

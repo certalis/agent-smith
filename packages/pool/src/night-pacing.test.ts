@@ -12,7 +12,7 @@ import {
 	getSeatRefusal,
 	selectAccountsForRequest,
 } from "./handlers/account-selector";
-import { nightPacingBlock, seatsNightCostEq } from "./night-pacing";
+import { callerSeatsCostEq, nightPacingBlock } from "./night-pacing";
 import type { ResolvedPoolContext } from "./pool-context";
 import { TeamRouter } from "./seat-router";
 
@@ -168,7 +168,7 @@ describe("nightPacingBlock", () => {
 	});
 });
 
-describe("seatsNightCostEq", () => {
+describe("callerSeatsCostEq", () => {
 	const costs: Record<string, number> = { a: 60, b: 30, c: 999, d: 45 };
 	const sinceSeen: number[] = [];
 	const costSince = (accountId: string, since: number) => {
@@ -176,56 +176,79 @@ describe("seatsNightCostEq", () => {
 		return costs[accountId] ?? 0;
 	};
 	const uncapped = () => 1;
+	const costEq = (
+		seats: { shared?: Account[]; own?: Account[] },
+		now = saturdayNight,
+		pacing: typeof NIGHT_PACING_DEFAULTS | null = NIGHT_PACING_DEFAULTS,
+		weeklyCap: (account: Account) => number = uncapped,
+	) =>
+		callerSeatsCostEq(
+			provider,
+			{ shared: seats.shared ?? [], own: seats.own ?? [] },
+			undefined,
+			pacing,
+			now,
+			costSince,
+			weeklyCap,
+		);
 
 	it("prices each seat's headroom at its own cost per weekly point", () => {
 		sinceSeen.length = 0;
-		const seats = [
+		const shared = [
 			seat("a", 0.3),
 			seat("b", 0.6),
 			seat("c", 0.02),
 			seat("d", 0.9),
 		];
-		expect(
-			seatsNightCostEq(
-				provider,
-				seats,
-				undefined,
-				NIGHT_PACING_DEFAULTS,
-				saturdayNight,
-				costSince,
-				uncapped,
-			),
-		).toBeCloseTo(50 * 2 + 20 * 0.5 + 78 * 0.5 + 0, 10);
+		expect(costEq({ shared })).toEqual({
+			seatsCostEq: expect.closeTo(50 * 2 + 20 * 0.5 + 78 * 0.5 + 0, 10),
+			ownSeatsCostEq: 0,
+		});
 		expect(new Set(sinceSeen)).toEqual(new Set([windowStart]));
 	});
 
 	it("counts nothing without a seat that has its own rate", () => {
-		expect(
-			seatsNightCostEq(
-				provider,
-				[seat("c", 0.02)],
-				undefined,
-				NIGHT_PACING_DEFAULTS,
-				saturdayNight,
-				costSince,
-				uncapped,
-			),
-		).toBe(0);
+		expect(costEq({ shared: [seat("c", 0.02)] }).seatsCostEq).toBe(0);
 	});
 
 	it("leaves out a seat whose next five-hour window would run into the morning", () => {
 		const sundayLate = at("2026-12-06T01:30:00Z");
 		expect(
-			seatsNightCostEq(
-				provider,
-				[seat("a", 0.3), seat("b", 0.6, at("2026-12-06T04:00:00Z"))],
-				undefined,
-				NIGHT_PACING_DEFAULTS,
+			costEq(
+				{
+					shared: [seat("a", 0.3), seat("b", 0.6, at("2026-12-06T04:00:00Z"))],
+				},
 				sundayLate,
-				costSince,
-				uncapped,
-			),
+			).seatsCostEq,
 		).toBeCloseTo(20 * 0.5, 10);
+	});
+
+	it("prices a seat reserved to the caller under its own caps alone, apart from the shared seats", () => {
+		const late = at("2026-12-03T01:30:00Z");
+		const ownAboveTonightsTarget = seat("b", 0.6, at("2026-12-03T06:30:00Z"));
+		expect(
+			costEq({ shared: [seat("a", 0.3)], own: [ownAboveTonightsTarget] }, late),
+		).toEqual({ seatsCostEq: 0, ownSeatsCostEq: expect.closeTo(40 * 0.5, 10) });
+		expect(
+			costEq(
+				{ own: [ownAboveTonightsTarget] },
+				wednesdayNoon,
+				NIGHT_PACING_DEFAULTS,
+				() => 0.8,
+			).ownSeatsCostEq,
+		).toBeCloseTo(20 * 0.5, 10);
+	});
+
+	it("prices own seats without a night policy, and a new one at the median of every other seat", () => {
+		expect(
+			costEq({ own: [seat("a", 0.3)] }, wednesdayNoon, null).ownSeatsCostEq,
+		).toBeCloseTo(70 * 2, 10);
+		expect(
+			costEq({
+				shared: [seat("a", 0.3), seat("b", 0.6)],
+				own: [seat("c", 0.02)],
+			}).ownSeatsCostEq,
+		).toBeCloseTo(98 * ((2 + 0.5) / 2), 10);
 	});
 });
 
@@ -294,10 +317,12 @@ describe("getProviderCallerStatus for a paced caller", () => {
 		expect(statusAt(saturdayNight, [seat("a", 0.3), key]).nightBudget).toEqual({
 			night: true,
 			seatsCostEq: expect.closeTo(50 * 2, 6),
+			ownSeatsCostEq: 0,
 		});
 		expect(statusAt(saturdayNoon, [seat("a", 0.3)]).nightBudget).toEqual({
 			night: false,
 			seatsCostEq: expect.closeTo(50 * 2, 6),
+			ownSeatsCostEq: 0,
 		});
 		expect(
 			statusAt(saturdayNight, [seat("a", 0.3), key], "laptop"),
@@ -321,6 +346,7 @@ describe("getProviderCallerStatus for a paced caller", () => {
 		expect(statusAt(saturdayNight, [seat("a", 0.3)]).nightBudget).toEqual({
 			night: true,
 			seatsCostEq: expect.closeTo(50 * 2, 6),
+			ownSeatsCostEq: 0,
 		});
 		expect(costReads).toEqual(["a"]);
 	});
@@ -396,12 +422,55 @@ describe("getProviderCallerStatus for a paced caller", () => {
 			);
 		expect(statusWhenOwnedBy("laptop")).toMatchObject({
 			servableSeats: 0,
-			nightBudget: { night: true, seatsCostEq: 0 },
+			nightBudget: { night: true, seatsCostEq: 0, ownSeatsCostEq: 0 },
 		});
-		expect(statusWhenOwnedBy("box").nightBudget?.seatsCostEq).toBeCloseTo(
-			50 * 2,
-			6,
-		);
+		expect(statusWhenOwnedBy("box").nightBudget).toEqual({
+			night: true,
+			seatsCostEq: 0,
+			ownSeatsCostEq: expect.closeTo(65 * 2, 6),
+		});
+	});
+
+	it("prices a seat reserved to the caller by day too, up to its daily pace, with or without a night policy", () => {
+		const reserved = {
+			...pool,
+			ownerDevicesByEmail: { "owner@example.test": ["box", "laptop"] },
+		};
+		expect(
+			statusAt(
+				wednesdayNoon,
+				[seat("a", 0.3)],
+				"box",
+				reserved,
+				"owner@example.test",
+			).nightBudget,
+		).toEqual({
+			night: false,
+			seatsCostEq: 0,
+			ownSeatsCostEq: expect.closeTo(65 * 2, 6),
+		});
+		expect(
+			statusAt(
+				wednesdayNoon,
+				[seat("a", 0.3)],
+				"laptop",
+				{ ...reserved, dailyPacedEmails: ["owner@example.test"] },
+				"owner@example.test",
+			).nightBudget,
+		).toEqual({
+			night: false,
+			seatsCostEq: 0,
+			ownSeatsCostEq: expect.closeTo((300 / 7 - 30) * 2, 6),
+		});
+		expect(
+			statusAt(
+				wednesdayNoon,
+				[seat("a", 0.3)],
+				"alice",
+				reserved,
+				"owner@example.test",
+			),
+		).not.toHaveProperty("nightBudget");
 	});
 
 	it("stops a seat's night headroom at the pool's weekly cap", () => {

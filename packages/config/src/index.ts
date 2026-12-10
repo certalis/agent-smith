@@ -72,6 +72,7 @@ export interface ProviderPoolSettings {
 	callerWeeklyMaxUsage: CallerWeeklyCaps;
 	callerNightPacing: Record<string, NightPacingSettings>;
 	ownerDevicesByEmail: Record<string, string[]>;
+	dailyPacedEmails: string[];
 	admissionCap: number;
 	admissionQueueLimit: number;
 	admissionWaitMs: number;
@@ -94,6 +95,7 @@ export type TeamRoutingFileConfig = {
 	weekly_max_usage_by_email?: Record<string, number>;
 	caller_weekly_max_usage?: CallerWeeklyCaps;
 	owner_devices_by_email?: Record<string, string[]>;
+	daily_paced_emails?: string[];
 	caller_provider_fallback?: Record<string, "ordered">;
 	admission_cap?: number;
 	admission_queue_limit?: number;
@@ -154,6 +156,7 @@ export type ProviderPoolFileConfig = {
 	caller_weekly_max_usage?: CallerWeeklyCaps;
 	caller_night_pacing?: Record<string, NightPacingFileConfig>;
 	owner_devices_by_email?: Record<string, string[]>;
+	daily_paced_emails?: string[];
 	admission?: { cap?: number; queue_limit?: number; wait_ms?: number };
 	quota_probe_seconds?: number;
 	window_warmup?: WindowWarmupFileConfig;
@@ -250,6 +253,7 @@ export const POOL_DEFAULTS: ProviderPoolSettings = {
 	callerWeeklyMaxUsage: {},
 	callerNightPacing: {},
 	ownerDevicesByEmail: {},
+	dailyPacedEmails: [],
 	admissionCap: 5,
 	admissionQueueLimit: 25,
 	admissionWaitMs: 30_000,
@@ -671,6 +675,16 @@ function sanitizeOwnerDevicesByEmail(
 	);
 }
 
+/** One invalid or duplicate email drops the whole list, never just that entry. */
+function sanitizeDailyPacedEmails(value: unknown): string[] | undefined {
+	if (!Array.isArray(value)) return undefined;
+	const emails = value.map(normalizeEnrollmentEmail);
+	const isValid =
+		emails.every((email) => email !== undefined) &&
+		new Set(emails).size === value.length;
+	return isValid ? (emails as string[]) : undefined;
+}
+
 function sanitizeTeamRouting(
 	value: unknown,
 ): TeamRoutingFileConfig | undefined {
@@ -723,6 +737,8 @@ function sanitizeTeamRouting(
 		value.owner_devices_by_email,
 	);
 	if (ownerDevicesByEmail) result.owner_devices_by_email = ownerDevicesByEmail;
+	const dailyPacedEmails = sanitizeDailyPacedEmails(value.daily_paced_emails);
+	if (dailyPacedEmails) result.daily_paced_emails = dailyPacedEmails;
 	if (isRecord(value.caller_provider_fallback)) {
 		const entries = Object.entries(value.caller_provider_fallback);
 		if (
@@ -789,6 +805,7 @@ function sanitizeProviderPool(
 		"weekly_max_usage_by_email",
 		"caller_weekly_max_usage",
 		"owner_devices_by_email",
+		"daily_paced_emails",
 		"quota_probe_seconds",
 		"window_warmup",
 	] as const) {
@@ -1157,6 +1174,7 @@ export class Config extends EventEmitter {
 				),
 			),
 			ownerDevicesByEmail: structuredClone(pool?.owner_devices_by_email ?? {}),
+			dailyPacedEmails: [...(pool?.daily_paced_emails ?? [])],
 			admissionCap: pool?.admission?.cap ?? POOL_DEFAULTS.admissionCap,
 			admissionQueueLimit:
 				pool?.admission?.queue_limit ?? POOL_DEFAULTS.admissionQueueLimit,
@@ -1264,6 +1282,7 @@ export class Config extends EventEmitter {
 			"caller_weekly_max_usage",
 			"caller_night_pacing",
 			"owner_devices_by_email",
+			"daily_paced_emails",
 			"admission",
 			"quota_probe_seconds",
 			"window_warmup",
