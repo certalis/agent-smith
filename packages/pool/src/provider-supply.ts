@@ -34,6 +34,7 @@ import {
 	getSoonestQuotaReset,
 	isEveryAccountQuotaBlocked,
 	isServableNow,
+	type SeatRequester,
 	servesCaller,
 } from "./handlers/account-selector";
 import {
@@ -327,6 +328,10 @@ export class ProviderSupply implements RoutedProvider {
 			const id = getThreadAccount();
 			return id ? eligible.filter((account) => account.id === id) : eligible;
 		};
+		const requester = (): SeatRequester => ({
+			callerId: route.callerId,
+			threadAccountId: getThreadAccount(),
+		});
 		return {
 			ctx,
 			teamRequest,
@@ -334,6 +339,7 @@ export class ProviderSupply implements RoutedProvider {
 			getThreadAccount,
 			callerSeatsFor,
 			seatsFor,
+			requester,
 		};
 	}
 
@@ -373,13 +379,18 @@ export class ProviderSupply implements RoutedProvider {
 			...base,
 			execute: this.options.createExecutor(route, base),
 		};
+		const threadAccountId = view.getThreadAccount();
 		let accounts = getOrderedAccounts(
 			meta,
 			ctx,
 			teamRequest,
 			route.scope.kind === "pool-route"
-				? { allowRevalidationProbe: false, applyTeamRouting: false }
-				: {},
+				? {
+						allowRevalidationProbe: false,
+						applyTeamRouting: false,
+						threadAccountId,
+					}
+				: { threadAccountId },
 		);
 		if (!route.apiKeyAccounts)
 			accounts = accounts.filter(
@@ -411,9 +422,10 @@ export class ProviderSupply implements RoutedProvider {
 					...accounts.filter((candidate) => candidate.id !== pinned.id),
 				];
 		}
-		const threadAccount = view.getThreadAccount();
-		if (threadAccount)
-			accounts = accounts.filter((candidate) => candidate.id === threadAccount);
+		if (threadAccountId)
+			accounts = accounts.filter(
+				(candidate) => candidate.id === threadAccountId,
+			);
 		return { request, accounts };
 	}
 
@@ -461,6 +473,7 @@ export class ProviderSupply implements RoutedProvider {
 			await this.conversationAffinity(route);
 		const threadRequest = view.getThread() !== null;
 		const threadAccount = view.getThreadAccount();
+		const requester = view.requester();
 		const hasAvailableAccount = ctx.dbOps
 			.getAvailableAccountsByProvider(this.name)
 			.some((account) => {
@@ -482,7 +495,7 @@ export class ProviderSupply implements RoutedProvider {
 						model,
 						ctx,
 						Date.now(),
-						route.callerId,
+						requester,
 					)
 				);
 			});
@@ -493,7 +506,7 @@ export class ProviderSupply implements RoutedProvider {
 				hasConversationPin,
 				threadRequest,
 			};
-		const block = getQuotaCapacityBlock(meta, ctx, seatsFor, route.callerId);
+		const block = getQuotaCapacityBlock(meta, ctx, seatsFor, requester);
 		return {
 			capacity: {
 				state: "blocked",
@@ -601,12 +614,12 @@ export class ProviderSupply implements RoutedProvider {
 		);
 		if (outcome.kind !== "exhausted") return outcome;
 		const view = this.requestView(route, request);
-		const threadAccount = view.getThreadAccount();
+		const requester = view.requester();
 		const block = getQuotaCapacityBlock(
 			request.meta,
 			request.ctx,
 			view.seatsFor,
-			route.callerId,
+			requester,
 		);
 		return {
 			...outcome,
@@ -615,13 +628,13 @@ export class ProviderSupply implements RoutedProvider {
 				request.meta,
 				request.ctx,
 				view.seatsFor,
-				route.callerId,
+				requester,
 			),
 			refusal: getSeatRefusal(
 				request.meta,
 				request.ctx,
 				view.callerSeatsFor,
-				threadAccount,
+				view.getThreadAccount(),
 				route.callerId,
 			),
 			fleetFull: isEveryAccountQuotaBlocked(request.meta, request.ctx),

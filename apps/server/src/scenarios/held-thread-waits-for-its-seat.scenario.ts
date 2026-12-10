@@ -60,7 +60,7 @@ export default defineScenario({
 			headers: {
 				"anthropic-ratelimit-unified-status": "allowed",
 				"anthropic-ratelimit-unified-5h-status": "allowed",
-				"anthropic-ratelimit-unified-5h-utilization": "0.99",
+				"anthropic-ratelimit-unified-5h-utilization": "1",
 				"anthropic-ratelimit-unified-5h-reset": at("20s"),
 			},
 			json: { id: "msg_thread", type: "message" },
