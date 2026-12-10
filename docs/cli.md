@@ -136,6 +136,11 @@ loopback URL plus the pool path, such as
 [marked refusals](https-edge.md#waiting-out-a-busy-pool) for those sessions,
 holds no key (each session sends its own) and runs until stopped.
 
+A host that installs the package without its optional native packages (`bun install --omit optional`)
+cannot load the terminal UI that `agent-smith` starts with: run the UI-free entry instead,
+`bun node_modules/@certalis/agent-smith/dist/relay.js <pool-origin> [--port <number>]`, exported as
+`@certalis/agent-smith/relay`. The build fails if that entry ever loads the UI.
+
 ### Pool Usage in the macOS Menu Bar
 
 Operators with SSH access to the standalone pool host can watch the shared
