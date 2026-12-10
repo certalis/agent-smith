@@ -33,6 +33,7 @@ const result = await Bun.build({
 		join(tuiDir, "src/server.ts"),
 		join(tuiDir, "src/pool.ts"),
 		join(tuiDir, "src/pool-status.ts"),
+		join(tuiDir, "src/relay.ts"),
 		join(tuiDir, "src/core/client-launcher.ts"),
 		join(tuiDir, "../../packages/proxy/src/post-processor.worker.ts"),
 	],
@@ -84,6 +85,13 @@ await Promise.all([
 	),
 ]);
 await chmod(join(distDir, "bin.js"), 0o755);
+
+const relayBundle = await Bun.file(join(distDir, "relay.js")).text();
+if (relayBundle.includes("@opentui")) {
+	throw new Error(
+		"dist/relay.js loads the terminal UI: a headless host installs without its native packages",
+	);
+}
 
 // npm only packs a README and LICENSE that sit in the package directory.
 for (const file of ["README.md", "LICENSE"]) {

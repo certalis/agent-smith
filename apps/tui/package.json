@@ -18,6 +18,7 @@
 	"exports": {
 		"./edge": "./dist/edge.js",
 		"./server": "./dist/server.js",
+		"./relay": "./dist/relay.js",
 		"./package.json": "./package.json"
 	},
 	"type": "module",
