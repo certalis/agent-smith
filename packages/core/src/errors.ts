@@ -116,6 +116,7 @@ export class ServiceUnavailableError extends AppError {
 	constructor(
 		message: string,
 		public readonly service?: string,
+		/** Only for a refusal a wait clears: its 503 is then marked for the client relay to resend. */
 		public readonly retryAfterSeconds?: number,
 	) {
 		super(message, "SERVICE_UNAVAILABLE", 503, { service });

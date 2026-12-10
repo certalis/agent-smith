@@ -4,6 +4,7 @@ import type { Account, AccountProvider, RequestMeta } from "@agent-smith/types";
 import type { ResolvedPoolContext } from "../pool-context";
 import {
 	getProviderCallerStatus,
+	getSoonestCooldownEnd,
 	getSoonestQuotaReset,
 	selectAccountsForRequest,
 } from "./account-selector";
@@ -154,6 +155,56 @@ describe("selectAccountsForRequest", () => {
 				ctx,
 			),
 		).toBe(now + 120_000);
+	});
+
+	it("names when a seat with quota left stops cooling, never a seat out of quota", () => {
+		const now = 1_700_000_000_000;
+		setSystemTime(new Date(now));
+		const meta: RequestMeta = {
+			id: "request-cooling",
+			method: "POST",
+			path: "/v1/claude-code/v1/messages",
+			timestamp: now,
+		};
+		const seat = (name: string, extra: Partial<Account> = {}) =>
+			Object.assign(createAccount(name, name, "claude-code"), extra);
+		const fleet = (accounts: Account[]) =>
+			({
+				providerName: "claude-code",
+				provider: quotaProvider,
+				runtime: { quotaThreshold: 0.98 },
+				dbOps: { getAccountsByProvider: () => accounts },
+			}) as unknown as ResolvedPoolContext;
+		const spent = {
+			quota_state: {
+				windows: {
+					unified5h: {
+						resetAt: now + 3_600_000,
+						seenAt: now,
+						status: "rejected" as const,
+						utilization: null,
+					},
+				},
+			},
+		};
+
+		expect(
+			getSoonestCooldownEnd(
+				meta,
+				fleet([
+					seat("later", { rate_limited_until: now + 60_000 }),
+					seat("sooner", { rate_limited_until: now + 30_000 }),
+					seat("spent-sooner", { rate_limited_until: now + 1_000, ...spent }),
+				]),
+			),
+		).toBe(now + 30_001);
+		expect(
+			getSoonestCooldownEnd(
+				meta,
+				fleet([seat("spent", { rate_limited_until: now + 30_000, ...spent })]),
+			),
+		).toBeNull();
+		expect(getSoonestCooldownEnd(meta, fleet([seat("idle")]))).toBeNull();
 	});
 
 	it("waits for the last of a seat's blocking windows, not the first", () => {

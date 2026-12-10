@@ -75,6 +75,8 @@ export type ServeOutcome =
 				| "no-eligible-account";
 			block?: ProviderCapacityBlock;
 			retryAt?: number | null;
+			/** When a seat this request may use, quota left, ends its cooldown: a wait serves it, not a quota reset. */
+			coolingUntil?: number | null;
 			fleetFull?: boolean;
 			fleetResetAt?: number | null;
 			attemptedAccounts?: number;

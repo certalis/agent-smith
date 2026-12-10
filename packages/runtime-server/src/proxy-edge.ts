@@ -54,6 +54,7 @@ const RESPONSE_HEADERS = [
 	"referrer-policy",
 	"x-frame-options",
 	"x-should-retry",
+	"x-agent-smith-retry-after",
 	"x-agent-smith-provider-capacity",
 	"x-agent-smith-provider-capacity-details",
 	"x-agent-smith-provider-promotion-details",

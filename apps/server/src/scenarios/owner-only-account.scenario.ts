@@ -116,6 +116,12 @@ export default defineScenario({
 			header: { name: "retry-after", value: "3600" },
 		},
 		{
+			id: "a-quota-block-is-a-final-answer",
+			type: "client",
+			request: "other",
+			headerAbsent: "x-agent-smith-retry-after",
+		},
+		{
 			id: "owner-map-stays-private",
 			type: "client",
 			request: "read",

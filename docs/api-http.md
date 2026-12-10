@@ -127,7 +127,8 @@ Responses contain `draining`, `expiresAt` (epoch milliseconds or `null`),
 `activeRequests`, and `activeWebSockets`. Activity covers both private listeners
 and includes open response streams; the control request itself is excluded.
 Health checks and management continue to work during the pause. New inference
-receives 503 with `Retry-After: 30` before provider forwarding; current responses
+receives 503 with `Retry-After: 30`, [marked](load-balancing.md#refusals-a-wait-clears)
+with `x-agent-smith-retry-after: 30`, before provider forwarding; current responses
 are not cancelled or replayed. The pause is in memory: cancellation, lease
 expiry or restart restores service without editing accounts or the database.
 `GET /api/pool-status` also returns 503 during the pause so schedulers stop

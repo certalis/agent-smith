@@ -459,6 +459,68 @@ test("reports a full route and returns the soonest reset", async () => {
 	expect(reported).toBe(reset);
 });
 
+function refusalWhenNoSeatServes(
+	scope: RouteRequest["scope"],
+	facts: { retryAt: number | null; coolingUntil: number | null },
+) {
+	const provider = fakeProvider("first", [
+		{ kind: "exhausted", reason: "no-eligible-account", ...facts },
+	]);
+	return new Router(memoryStore().store).route({
+		route: { ...routeFixture(), scope },
+		providers: [provider.provider],
+		headers: new Headers(),
+		orderedFallback: false,
+		apiKeyAccounts: "chooser_or_fallback" as const,
+		noEligible: () => new Response("empty", { status: 503 }),
+	});
+}
+
+test.each([
+	{ kind: "pool-route", wire: "anthropic-messages" },
+	{ kind: "direct", provider: "first" },
+] as const)("only a refusal a seat's cooldown clears is marked for the client to resend (%o)", async (scope) => {
+	const now = 1_700_000_000_000;
+	setSystemTime(new Date(now));
+	try {
+		const cooling = await refusalWhenNoSeatServes(scope, {
+			retryAt: now + 31_000,
+			coolingUntil: now + 31_000,
+		});
+		expect(cooling.status).toBe(429);
+		expect(cooling.headers.get("retry-after")).toBe("31");
+		expect(cooling.headers.get("x-agent-smith-retry-after")).toBe("31");
+		expect(await cooling.text()).toBe(
+			"Every pooled account this request can use is cooling down with quota left; one serves again in 31s",
+		);
+
+		const onlyCooling = await refusalWhenNoSeatServes(scope, {
+			retryAt: null,
+			coolingUntil: now + 5_000,
+		});
+		expect(onlyCooling.status).toBe(429);
+		expect(onlyCooling.headers.get("x-agent-smith-retry-after")).toBe("5");
+
+		const blocked = await refusalWhenNoSeatServes(scope, {
+			retryAt: now + 3_600_000,
+			coolingUntil: null,
+		});
+		expect(blocked.status).toBe(429);
+		expect(blocked.headers.get("retry-after")).toBe("3600");
+		expect(blocked.headers.get("x-agent-smith-retry-after")).toBeNull();
+		expect(await blocked.text()).toBe("All pooled accounts are out of quota");
+
+		const unknown = await refusalWhenNoSeatServes(scope, {
+			retryAt: null,
+			coolingUntil: null,
+		});
+		expect(unknown.status).toBe(503);
+		expect(unknown.headers.get("x-agent-smith-retry-after")).toBeNull();
+	} finally {
+		setSystemTime();
+	}
+});
+
 test("an aborted wait does not call a provider", async () => {
 	const memory = memoryStore();
 	memory.blocks.set("conversation:first", {

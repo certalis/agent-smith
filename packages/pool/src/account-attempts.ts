@@ -62,16 +62,8 @@ function releaseAfterResponse(
 	});
 }
 
-export function quotaExhaustionResponse(resetAt: number): Response {
-	const retryAfterSeconds = Math.max(
-		1,
-		Math.ceil((resetAt - Date.now()) / 1000),
-	);
-	return new Response("All pooled accounts are out of quota", {
-		status: 429,
-		headers: { "retry-after": String(retryAfterSeconds) },
-	});
-}
+/** One seat's admission gate refused the request; another selected seat may still admit it. */
+export class AdmissionRefusedError extends ServiceUnavailableError {}
 
 export async function attemptAccount(
 	request: PoolAttemptRequest,
@@ -91,7 +83,7 @@ export async function attemptAccount(
 			: undefined;
 	} catch (error) {
 		if (error instanceof TeamAdmissionError) {
-			throw new ServiceUnavailableError(
+			throw new AdmissionRefusedError(
 				error.message,
 				request.ctx.providerName,
 				admissionRetrySeconds(request.req),

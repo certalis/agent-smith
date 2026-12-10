@@ -11,6 +11,7 @@ import { Logger } from "@agent-smith/logger";
 import type { Provider } from "@agent-smith/providers";
 import type { Account, ProviderWire } from "@agent-smith/types";
 import {
+	AdmissionRefusedError,
 	attemptAccount,
 	discardAttempt,
 	resolvePerMinuteRateLimit,
@@ -19,12 +20,17 @@ import {
 	resolveTransportFailure,
 	resolveUpstreamFailure,
 } from "./account-attempts";
-import type { AttemptExecutor, PoolAttemptRequest } from "./attempt-executor";
+import type {
+	AttemptExecutor,
+	PoolAttemptRequest,
+	ProxyAttempt,
+} from "./attempt-executor";
 import {
 	getOrderedAccounts,
 	getPoolStatus,
 	getProviderCallerStatus,
 	getQuotaCapacityBlock,
+	getSoonestCooldownEnd,
 	getSoonestQuotaReset,
 	isEveryAccountQuotaBlocked,
 	isServableNow,
@@ -48,6 +54,28 @@ const conversationPins = new WeakMap<
 	WeakMap<RouteRequest, string | null>
 >();
 
+/** Null when this seat's admission refused and a later selected seat can still admit the request. */
+async function admittedAttempt(
+	request: PoolAttemptRequest,
+	accounts: Account[],
+	index: number,
+): Promise<ProxyAttempt | null> {
+	const account = accounts[index] as Account;
+	try {
+		return await attemptAccount(request, account, index);
+	} catch (error) {
+		const sibling = accounts[index + 1];
+		if (
+			!(error instanceof AdmissionRefusedError) ||
+			!sibling ||
+			request.req.signal.aborted
+		)
+			throw error;
+		request.ctx.teamAdmission?.armSwitch(sibling.id);
+		return null;
+	}
+}
+
 /** Serve one provider without deciding whether the router should try another. */
 export async function serveSelectedAccounts(
 	request: PoolAttemptRequest,
@@ -57,7 +85,8 @@ export async function serveSelectedAccounts(
 	if (accounts.length === 0)
 		return { kind: "exhausted", reason: "no-eligible-account" };
 	for (const [index, account] of accounts.entries()) {
-		const attempt = await attemptAccount(request, account, index);
+		const attempt = await admittedAttempt(request, accounts, index);
+		if (!attempt) continue;
 		if (attempt.kind === "response") {
 			if (scope === "pool-route") {
 				request.ctx.teamRouter?.rebind(
@@ -574,6 +603,12 @@ export class ProviderSupply implements RoutedProvider {
 			...outcome,
 			block: outcome.block ?? block ?? undefined,
 			retryAt: getSoonestQuotaReset(
+				request.meta,
+				request.ctx,
+				view.seatsFor,
+				route.callerId,
+			),
+			coolingUntil: getSoonestCooldownEnd(
 				request.meta,
 				request.ctx,
 				view.seatsFor,
