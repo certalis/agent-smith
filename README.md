@@ -137,7 +137,11 @@ Open a new terminal and use `claude` or `codex` normally. The wrappers only add
 their own marked `PATH` entry; they do not replace the real binaries. With an
 `https://` origin, each session also runs a loopback relay that gzips request
 bodies so the host's firewall cannot block conversations that quote shell
-commands ([details](docs/https-edge.md#compressed-request-bodies)). The
+commands ([details](docs/https-edge.md#compressed-request-bodies)), and waits
+out the pool's brief refusals (seats cooling, a full admission queue, a deploy)
+instead of failing the turn ([details](docs/https-edge.md#waiting-out-a-busy-pool)).
+A host whose sessions run without a terminal starts the same relay with
+`agent-smith relay <pool-origin> [--port <number>]`. The
 forwarding key is for inference, not dashboard or management access.
 
 Claude sends one device credential in the API-key header to the gateway; it is

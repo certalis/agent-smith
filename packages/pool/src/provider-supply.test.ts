@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { POOL_DEFAULTS } from "@agent-smith/config";
 import type { Account } from "@agent-smith/types";
+import { AdmissionRefusedError } from "./account-attempts";
 import type { PoolAttemptRequest, ProxyAttempt } from "./attempt-executor";
 import { serveSelectedAccounts } from "./provider-supply";
+import { TeamAdmissionError } from "./team-admission";
 
 const account = { id: "seat-1" } as Account;
 const forward = async () => new Response("upstream", { status: 429 });
@@ -152,6 +154,56 @@ test("an exhausted attempt releases its admission permit", async () => {
 	const outcome = await serveSelectedAccounts(request, [account], "direct");
 	expect(outcome.kind).toBe("exhausted");
 	expect(released).toBe(1);
+});
+
+function admissionRefusing(request: PoolAttemptRequest, full: string[]) {
+	const armed: string[] = [];
+	request.ctx.runtime.pool.enabled = true;
+	request.ctx.teamAdmission = {
+		acquire: async (accountId: string) => {
+			if (full.includes(accountId))
+				throw new TeamAdmissionError("Account admission queue is full");
+			return { release() {} };
+		},
+		armSwitch: (accountId: string) => {
+			armed.push(accountId);
+		},
+	} as unknown as typeof request.ctx.teamAdmission;
+	return armed;
+}
+
+test("a seat whose admission queue is full hands the request to the next selected seat", async () => {
+	const second = { id: "seat-2" } as Account;
+	const request = requestFor([
+		{ kind: "response", response: new Response("second") },
+	]);
+	const armed = admissionRefusing(request, ["seat-1"]);
+
+	const outcome = await serveSelectedAccounts(
+		request,
+		[account, second],
+		"direct",
+	);
+
+	expect(outcome.kind).toBe("final");
+	if (outcome.kind !== "final") throw new Error("expected final");
+	expect(await outcome.response.text()).toBe("second");
+	expect(armed).toEqual(["seat-2"]);
+});
+
+test("the last selected seat's admission refusal is a 503 that names its wait", async () => {
+	const second = { id: "seat-2" } as Account;
+	const request = requestFor([]);
+	admissionRefusing(request, ["seat-1", "seat-2"]);
+
+	const refused = await serveSelectedAccounts(
+		request,
+		[account, second],
+		"direct",
+	).catch((error: unknown) => error);
+
+	expect(refused).toBeInstanceOf(AdmissionRefusedError);
+	expect(refused).toMatchObject({ statusCode: 503, retryAfterSeconds: 1 });
 });
 
 test("a direct capacity block leaves the upstream response available to forward", async () => {

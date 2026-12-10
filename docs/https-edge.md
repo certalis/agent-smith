@@ -224,6 +224,50 @@ stream gets 400. `maxBodyBytes` caps the inflated bytes, so a small compressed
 body cannot expand past the limit. Deploy an edge with this support before
 releasing clients that compress.
 
+### Waiting out a busy pool
+
+The pool marks a refusal that a wait clears (seats cooling after a rate limit,
+a full admission queue, a deploy drain) with `x-agent-smith-retry-after:
+<seconds>` beside the standard `Retry-After`; the
+[list](load-balancing.md#refusals-a-wait-clears) says which refusals carry it.
+The edge forwards that header. Every client relay reads it: the per-session
+relay, the [Remote Control](#remote-control-mode) proxy and the headless relay
+below. A marked refusal always arrives before any answer byte, so the relay
+drops it, waits the marked seconds plus up to 10% jitter, and resends the same
+buffered request, adding one to `x-stainless-retry-count` each time so the
+pool's admission delay grows. The session sees only the final answer: a
+success, an unmarked error, or the last marked refusal once the next wait would
+pass the budget of 30 minutes per request (`AGENT_SMITH_RELAY_RETRY_BUDGET_SECONDS`
+changes it). A session that disconnects stops the wait at once. Claude Code's
+own request timeout (`API_TIMEOUT_MS`) can end a longer wait first.
+
+Each wait is logged as `Pool refused POST <path> with <status> for now;
+resending in <n>s`: in a wrapped session to `agent-smith-logs/app.log` in the
+system temporary directory (and the terminal with `AGENT_SMITH_DEBUG=1`), so
+the session's screen stays clean; by the headless relay to standard output.
+
+A host whose Claude Code sessions run without the wrapper or a terminal, such
+as an agents service that sets `ANTHROPIC_BASE_URL` itself, runs one relay for
+all its sessions:
+
+```bash
+agent-smith relay http://pool.internal:8080 --port 18080
+ANTHROPIC_BASE_URL=http://127.0.0.1:18080/v1/pool/anthropic-messages \
+  ANTHROPIC_API_KEY="$DEVICE_KEY" claude -p "..."
+```
+
+It listens on loopback only, on `--port` or a random port it prints, and
+forwards every path unchanged to the origin. It gzips bodies only for an
+`https://` origin, since only the edge inflates them. It holds no key: each
+session keeps sending its own device key, so the pool still names each caller,
+and a local user who reaches the port still needs a key to spend anything.
+It runs until stopped.
+
+The pool's marker and the client's retries ship separately: deploy the pool
+(and its edge) first, then publish the client. Either side alone behaves as
+before: an older pool sends no marker, and an older client passes marked
+refusals to the session unread.
+
 ## Configure and prove
 
 Use the shipped [HTTPS client config](../examples/config/https-client.json).

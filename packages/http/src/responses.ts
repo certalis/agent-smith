@@ -1,4 +1,5 @@
 import { HttpError } from "./errors";
+import { transientRefusalHeaders } from "./headers";
 
 function writeUnhandledError(error: unknown): void {
 	if (typeof process === "undefined") {
@@ -56,7 +57,7 @@ export function errorResponse(error: unknown): Response {
 			typeof error.retryAfterSeconds === "number" &&
 			Number.isSafeInteger(error.retryAfterSeconds) &&
 			error.retryAfterSeconds > 0
-				? { "Retry-After": String(error.retryAfterSeconds) }
+				? transientRefusalHeaders(error.retryAfterSeconds)
 				: undefined;
 		return jsonResponse(
 			{ error: error.message, ...details },

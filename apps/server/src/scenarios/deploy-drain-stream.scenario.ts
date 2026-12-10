@@ -96,6 +96,12 @@ export default defineScenario({
 			header: { name: "retry-after", value: "30" },
 		},
 		{
+			id: "drain-rejection-is-marked-for-the-client-relay",
+			type: "client",
+			request: "rejected",
+			header: { name: "x-agent-smith-retry-after", value: "30" },
+		},
+		{
 			id: "paused-scheduler-sees-retryable-unavailability",
 			type: "client",
 			request: "paused-capacity",

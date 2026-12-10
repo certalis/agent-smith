@@ -541,7 +541,7 @@ grep "\[Server\]" /tmp/agent-smith-logs/app.log
 ### Authentication and Token Errors
 
 #### "No eligible account available for this provider"
-**Meaning**: All accounts are either paused, rate-limited, or expired. The request is refused with HTTP 503 and is not sent upstream.
+**Meaning**: No account can serve the request and none serves again at a known time: each is paused, expired, excluded, or blocked with no known reset. The request is refused with HTTP 503 and is not sent upstream. Accounts that are only cooling after a rate limit get a 429 that says so instead, marked for the client relay to resend ([refusals a wait clears](load-balancing.md#refusals-a-wait-clears)).
 
 **Solution**: 
 - Add new accounts or wait for rate limits to reset

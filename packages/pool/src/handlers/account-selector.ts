@@ -593,6 +593,38 @@ export function getSoonestQuotaReset(
 }
 
 /**
+ * When the first of `seats` with quota left ends its cooldown (a per-minute
+ * 429 or a token-refresh backoff). Null when none is cooling: what remains is
+ * a quota or night block, which a short wait does not clear.
+ */
+export function getSoonestCooldownEnd(
+	meta: RequestMeta,
+	ctx: ResolvedPoolContext,
+	seatsFor: (fleet: Account[]) => Account[] = (fleet) => fleet,
+	callerId?: string,
+): number | null {
+	const now = Date.now();
+	const ends = seatsFor(fleetAccounts(ctx.providerName, ctx)).flatMap(
+		(account) => {
+			const end = cooldownEnd(account, now);
+			return end !== null &&
+				isQuotaEligible(
+					ctx.provider,
+					account,
+					ctx.runtime.quotaThreshold,
+					now,
+					meta.model,
+					ctx,
+					callerId,
+				)
+				? [end]
+				: [];
+		},
+	);
+	return ends.length > 0 ? Math.min(...ends) : null;
+}
+
+/**
  * True when no seat of the fleet has quota left. A seat cooling after a
  * per-minute 429 still has quota, and a list a thread or pin emptied is not
  * the fleet.

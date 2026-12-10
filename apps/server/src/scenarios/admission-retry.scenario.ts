@@ -117,6 +117,12 @@ export default defineScenario({
 			jsonPath: { path: "details.service", value: "claude-code" },
 		})),
 		{
+			id: "the-refusal-reaches-the-client-marked-for-its-relay",
+			type: "client",
+			request: "first-retry",
+			header: { name: "x-agent-smith-retry-after", value: "10" },
+		},
+		{
 			id: "timeout-also-advertises-retry",
 			type: "client",
 			request: "queued",

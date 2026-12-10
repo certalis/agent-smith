@@ -2,6 +2,27 @@
 export const DEVICE_KEY_HEADER = "x-agent-smith-device-key";
 
 /**
+ * Marks a pool refusal that a wait clears (seats cooling, an admission queue,
+ * a deploy drain) with the seconds to wait. The client relay resends such a
+ * request instead of answering the session; a quota or night block is final
+ * and never carries it. See docs/load-balancing.md « Refusals a wait clears ».
+ */
+export const TRANSIENT_RETRY_AFTER_HEADER = "x-agent-smith-retry-after";
+
+export function transientRefusalHeaders(
+	retryAfterSeconds: number,
+): Record<string, string> {
+	const seconds = String(retryAfterSeconds);
+	return { "retry-after": seconds, [TRANSIENT_RETRY_AFTER_HEADER]: seconds };
+}
+
+/** Null when the response is not a pool refusal that a wait clears. */
+export function transientRetryAfterSeconds(headers: Headers): number | null {
+	const seconds = headers.get(TRANSIENT_RETRY_AFTER_HEADER);
+	return seconds !== null && /^\d+$/.test(seconds) ? Number(seconds) : null;
+}
+
+/**
  * Sanitizes proxy headers by removing hop-by-hop headers that should not be forwarded
  * after Bun has automatically decompressed the response body.
  *

@@ -693,6 +693,7 @@ These environment variables are not stored in the configuration file and must be
 | `AGENT_SMITH_PRICING_REFRESH_HOURS` | Hours between pricing data refreshes | `24` | `AGENT_SMITH_PRICING_REFRESH_HOURS=12` |
 | `AGENT_SMITH_STREAM_USAGE_BUFFER_KB` | Stream usage buffer size in KB | `64` | `AGENT_SMITH_STREAM_USAGE_BUFFER_KB=128` |
 | `AGENT_SMITH_STREAM_TIMEOUT_MS` | Stream processing timeout in milliseconds | `60000` (1 minute) | `AGENT_SMITH_STREAM_TIMEOUT_MS=120000` |
+| `AGENT_SMITH_RELAY_RETRY_BUDGET_SECONDS` | Client relay: how long one request may [wait out marked pool refusals](https-edge.md#waiting-out-a-busy-pool) | `1800` (30 minutes) | `AGENT_SMITH_RELAY_RETRY_BUDGET_SECONDS=600` |
 
 ## Runtime Configuration API
 

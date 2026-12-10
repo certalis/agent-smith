@@ -16,7 +16,9 @@ For a request, the proxy:
    quota windows relevant to the requested model (with a pooled hard cap kept
    through a still-unreset stale window);
 2. if every account is quota-blocked, refuses the request with a 429 naming the
-   soonest reset and alerts once (see `alerts`); only with
+   soonest reset and alerts once (see `alerts`), or, when a seat with quota
+   left is only cooling, with a 429 [marked for the client to resend](#refusals-a-wait-clears);
+   only with
    `block_when_all_full: false` does it instead permit one real revalidation
    probe per provider per minute, choosing the nearest weekly reset, which may
    spend extra usage;
@@ -168,12 +170,37 @@ that ramp rather than restarting it; an already-serving sibling never has its
 capacity reduced by another arrival. `/tc-acct/<name>/...`
 selects exactly that allowed, eligible seat and never bypasses the cap or gate.
 
-Admission rejections (503 queue-full or wait-timeout, before any provider call)
-include `Retry-After: 1`, then `10`, then `30` seconds, according to the client's
+A seat whose admission refuses a request (queue full or wait timed out, before
+any provider call) hands it to the next selected seat, opened through the same
+ramp. Only when the last selected seat refuses does the request get a 503
+with `Retry-After: 1`, then `10`, then `30` seconds, according to the client's
 `x-stainless-retry-count` header (missing or invalid means the first attempt).
 Later retries stay at 30 seconds. Supporting clients decide whether to retry
 within their own retry budget; the proxy never replays a model response or
 changes the configured admission wait to implement this delay.
+
+### Refusals a wait clears
+
+Some refusals clear by themselves within seconds or minutes. The pool marks
+each with `x-agent-smith-retry-after: <seconds>`, beside the same standard
+`Retry-After`, so that the client relay resends the request instead of
+answering the session ([client behaviour](https-edge.md#waiting-out-a-busy-pool)):
+
+| Refusal | Status | Body |
+| --- | --- | --- |
+| Every seat the request may use is cooling after a per-minute 429 or a token-refresh backoff, and one of them still has quota | 429 | `Every pooled account this request can use is cooling down with quota left; one serves again in <n>s` |
+| The last selected seat's admission queue is full or its wait timed out | 503 | `Account admission queue is full` or `Timed out waiting for account admission` |
+| The pool is [draining for a deploy](api-http.md#deployment-drain-private-administrator-only) | 503 | `Pool is draining for deployment` |
+
+The cut is the seat's own state, not a duration: a seat that still has quota
+and is only cooling serves again after its cooldown; a seat over a quota cap or
+held by night pacing serves only after its window resets or the night ends. A
+refusal where every reachable seat is quota- or night-blocked keeps the
+unmarked `429 All pooled accounts are out of quota` with the reset in
+`Retry-After`, and a request no seat will serve at a known time keeps the
+unmarked `503 No eligible account available for this provider`: both are final
+answers. The interactive provider-capacity answer for a wrapped Claude Code
+session keeps its own **Wait** choice and is not marked.
 
 `quota_probe_seconds` is an opt-in zero-spend read of Anthropic's fixed OAuth
 usage endpoint for direct allowlisted Claude Code seats. It never uses a custom
@@ -230,7 +257,8 @@ The selected account is tried first. Failover is deliberately bounded:
 - per-minute 429 with `Retry-After`: retry the same account only;
 - 5xx, 529, or a classified failure at the start of a streamed `200`: one
   sibling;
-- transport failure: one sibling.
+- transport failure: one sibling;
+- admission refusal: the next selected seat, since nothing was sent upstream.
 
 For a pool route, an ordinary caller receives the current provider's capacity
 or error response instead of silently moving to another provider. A wrapped

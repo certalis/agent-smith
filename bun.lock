@@ -224,6 +224,7 @@
       "version": "0.1.0",
       "dependencies": {
         "@agent-smith/capacity": "workspace:*",
+        "@agent-smith/http": "workspace:*",
       },
     },
     "packages/runtime-server": {

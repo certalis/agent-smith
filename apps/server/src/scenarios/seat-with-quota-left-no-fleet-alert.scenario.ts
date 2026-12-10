@@ -80,10 +80,28 @@ export default defineScenario({
 			header: { name: "retry-after", value: "3600" },
 		},
 		{
+			id: "the-pinned-seat-out-of-quota-is-a-final-answer",
+			type: "client",
+			index: 0,
+			headerAbsent: "x-agent-smith-retry-after",
+		},
+		{
 			id: "an-unpinned-request-retries-when-the-cooldown-ends",
 			type: "client",
 			index: 1,
 			header: { name: "retry-after", value: "31" },
+		},
+		{
+			id: "the-cooling-refusal-is-marked-for-the-client-relay",
+			type: "client",
+			index: 1,
+			header: { name: "x-agent-smith-retry-after", value: "31" },
+		},
+		{
+			id: "the-cooling-refusal-says-the-seats-are-cooling",
+			type: "client",
+			index: 1,
+			bodyIncludes: "cooling down with quota left",
 		},
 		{
 			id: "no-fleet-full-alert",
