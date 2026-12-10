@@ -168,60 +168,113 @@ function median(values: number[]): number {
 	return (lower + upper) / 2;
 }
 
+type PricedHeadroom = { points: number; costPerPoint: number | null };
+
+type CostSince = (accountId: string, since: number) => number;
+
+/** A seat's weekly ceiling on one of its windows, from every cap but a caller's own. */
+type SeatWeeklyCap = (
+	account: Account,
+	window: { bucket: string; resetAt: number },
+) => number;
+
 /**
- * What the seats may still spend under the caller's night target and each
- * seat's weekly cap, in recorded cost-equivalent. A seat's cost per weekly
- * point is its recorded cost in the window over its weekly use. Use made
- * outside this proxy raises the use but not the recorded cost, so the estimate
- * errs low.
+ * The room left on the seat's weekly window closest to its ceiling, with the
+ * seat's cost per weekly point: its recorded cost in the window over its use.
  */
-export function seatsNightCostEq(
+function pricedHeadroom(
+	provider: Provider,
+	account: Account,
+	model: string | undefined,
+	now: number,
+	costSince: CostSince,
+	ceiling: (window: WeeklyWindow) => number,
+): PricedHeadroom[] {
+	const [binding] = weeklyWindows(provider, account, model, now)
+		.map((window) => ({ ...window, ceiling: ceiling(window) }))
+		.sort(
+			(left, right) => left.ceiling - left.used - (right.ceiling - right.used),
+		);
+	if (!binding) return [];
+	const usedPoints = binding.used * 100;
+	return [
+		{
+			points: Math.max(0, binding.ceiling - binding.used) * 100,
+			costPerPoint:
+				usedPoints >= MIN_OWN_RATE_POINTS
+					? costSince(account.id, binding.resetAt - WEEKLY_WINDOW_MS) /
+						usedPoints
+					: null,
+		},
+	];
+}
+
+function sharedSeatsHeadroom(
 	provider: Provider,
 	seats: Account[],
 	model: string | undefined,
 	pacing: NightPacingSettings,
 	now: number,
-	costSince: (accountId: string, since: number) => number,
-	weeklyCap: (account: Account, bucket: string) => number,
-): number {
+	costSince: CostSince,
+	weeklyCap: SeatWeeklyCap,
+): PricedHeadroom[] {
 	const endAt = nightEndAt(pacing, now);
-	const headrooms = seats.flatMap((account) => {
-		if (
-			endAt !== null &&
-			startsWindowIntoMorning(provider, account, { pacing, endAt }, now)
-		) {
-			return [];
-		}
-		const [binding] = nightWeeklyWindows(provider, account, model, pacing, now)
-			.map((window) => ({
-				...window,
-				ceiling: Math.min(window.target, weeklyCap(account, window.bucket)),
-			}))
-			.sort(
-				(left, right) =>
-					left.ceiling - left.used - (right.ceiling - right.used),
-			);
-		if (!binding) return [];
-		const usedPoints = binding.used * 100;
-		return [
-			{
-				points: Math.max(0, binding.ceiling - binding.used) * 100,
-				costPerPoint:
-					usedPoints >= MIN_OWN_RATE_POINTS
-						? costSince(account.id, binding.resetAt - WEEKLY_WINDOW_MS) /
-							usedPoints
-						: null,
-			},
-		];
-	});
+	return seats.flatMap((account) =>
+		endAt !== null &&
+		startsWindowIntoMorning(provider, account, { pacing, endAt }, now)
+			? []
+			: pricedHeadroom(provider, account, model, now, costSince, (window) =>
+					Math.min(
+						nightWeeklyTarget(pacing, window.resetAt, now),
+						weeklyCap(account, window),
+					),
+				),
+	);
+}
+
+/**
+ * What a caller may still spend on its seats, in recorded cost-equivalent:
+ * `seatsCostEq` on the shared seats under its night target and each seat's
+ * weekly cap, `ownSeatsCostEq` on the seats reserved to it under their own
+ * caps alone, at any hour. A seat with under five points of use is priced at
+ * the median of the others. Use made outside this proxy raises the use but not
+ * the recorded cost, so the estimate errs low.
+ */
+export function callerSeatsCostEq(
+	provider: Provider,
+	seats: { shared: Account[]; own: Account[] },
+	model: string | undefined,
+	pacing: NightPacingSettings | null,
+	now: number,
+	costSince: CostSince,
+	weeklyCap: SeatWeeklyCap,
+): { seatsCostEq: number; ownSeatsCostEq: number } {
+	const shared = pacing
+		? sharedSeatsHeadroom(
+				provider,
+				seats.shared,
+				model,
+				pacing,
+				now,
+				costSince,
+				weeklyCap,
+			)
+		: [];
+	const own = seats.own.flatMap((account) =>
+		pricedHeadroom(provider, account, model, now, costSince, (window) =>
+			weeklyCap(account, window),
+		),
+	);
 	const fallbackRate = median(
-		headrooms.flatMap(({ costPerPoint }) =>
+		[...shared, ...own].flatMap(({ costPerPoint }) =>
 			costPerPoint === null ? [] : [costPerPoint],
 		),
 	);
-	return headrooms.reduce(
-		(sum, { points, costPerPoint }) =>
-			sum + points * (costPerPoint ?? fallbackRate),
-		0,
-	);
+	const costEq = (headrooms: PricedHeadroom[]) =>
+		headrooms.reduce(
+			(sum, { points, costPerPoint }) =>
+				sum + points * (costPerPoint ?? fallbackRate),
+			0,
+		);
+	return { seatsCostEq: costEq(shared), ownSeatsCostEq: costEq(own) };
 }

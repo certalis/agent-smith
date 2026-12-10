@@ -67,6 +67,7 @@ export function providerPoolFileConfig(
 		weekly_max_usage_by_email: routing.weeklyMaxUsageByEmail,
 		caller_weekly_max_usage: routing.callerWeeklyMaxUsage,
 		owner_devices_by_email: routing.ownerDevicesByEmail,
+		daily_paced_emails: routing.dailyPacedEmails,
 		admission: {
 			cap: routing.admissionCap,
 			queue_limit: routing.admissionQueueLimit,

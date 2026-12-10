@@ -23,6 +23,7 @@ function publicProviderPool(config: Config, name: string) {
 		callerWeeklyMaxUsage: _caller,
 		callerNightPacing: _nightPacing,
 		ownerDevicesByEmail: _owners,
+		dailyPacedEmails: _dailyPaced,
 		...pool
 	} = config.getTeamRouting(name);
 	return pool;

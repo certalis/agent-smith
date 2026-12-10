@@ -4,21 +4,27 @@ import type {
 	ProviderStatus,
 	SeatRefusal,
 } from "@agent-smith/capacity";
-import { callerWeeklyCap, nightEndAt } from "@agent-smith/config";
+import {
+	callerWeeklyCap,
+	nightEndAt,
+	type ProviderPoolSettings,
+} from "@agent-smith/config";
 import type { Provider } from "@agent-smith/providers";
 import {
 	type Account,
 	type AccountProvider,
 	isCurrentQuotaWindow,
 	isOpenQuotaWindow,
+	type QuotaWindow,
 	quotaThresholdFor,
 	type RequestMeta,
 } from "@agent-smith/types";
+import { dailyPaceCeiling, dailyPaceLiftsAt } from "../daily-pace";
 import {
 	callerNightPacing,
+	callerSeatsCostEq,
 	nightPacingBlock,
 	pacedNight,
-	seatsNightCostEq,
 	useUpResetAt,
 } from "../night-pacing";
 import type { PoolContext, ResolvedPoolContext } from "../pool-context";
@@ -53,7 +59,8 @@ export type AccountSelectionOptions = {
  * Who a seat is judged for: the named caller, and the seat a message thread
  * binds the request to. Only that seat can continue the thread, so the
  * ceilings that spread load across the fleet do not hold it; the seat's own
- * caps, the caller's ceilings and the upstream's full window still do.
+ * caps, the caller's ceilings on a seat not reserved to it and the upstream's
+ * full window still do.
  */
 export type SeatRequester = {
 	callerId?: string;
@@ -80,16 +87,26 @@ function quotaCeiling(
 			);
 }
 
-function isQuotaBlocking(
+/**
+ * What holds one quota window of a seat for this requester: `caps` from the
+ * fleet, the pool, the caller and the seat, and the seat's daily pace apart,
+ * so a hold can tell which of them lifts first.
+ */
+type WindowHold = {
+	pooled: boolean;
+	caps: number;
+	dailyPace: number | undefined;
+};
+
+function windowHold(
 	provider: Provider,
 	account: Account,
 	bucket: string,
-	window: NonNullable<Account["quota_state"]>["windows"][string],
+	window: QuotaWindow,
 	now: number,
-	model: string | undefined,
 	ctx: SeatPolicyContext,
 	requester: SeatRequester,
-): boolean {
+): WindowHold {
 	const bound = requester.threadAccountId === account.id;
 	const maxUsage = pooledMaxUsage(
 		provider,
@@ -97,23 +114,97 @@ function isQuotaBlocking(
 		bucket,
 		ctx,
 		now,
-		requester.callerId,
+		ceilingCaller(account, ctx, requester.callerId),
 		bound,
 	);
-	const threshold = quotaCeiling(
+	return {
+		pooled: maxUsage !== undefined,
+		caps: quotaCeiling(
+			account,
+			bucket,
+			bound ? UPSTREAM_WINDOW_LIMIT : ctx.runtime.quotaThreshold,
+			maxUsage,
+		),
+		dailyPace:
+			maxUsage === undefined
+				? undefined
+				: dailyPaceOf(provider, account, bucket, window, ctx, now),
+	};
+}
+
+function isQuotaBlocking(
+	provider: Provider,
+	account: Account,
+	bucket: string,
+	window: QuotaWindow,
+	now: number,
+	model: string | undefined,
+	ctx: SeatPolicyContext,
+	requester: SeatRequester,
+): boolean {
+	const hold = windowHold(
+		provider,
 		account,
 		bucket,
-		bound ? UPSTREAM_WINDOW_LIMIT : ctx.runtime.quotaThreshold,
-		maxUsage,
+		window,
+		now,
+		ctx,
+		requester,
 	);
 	return (
 		(provider.quotaBucketsFor(model)?.includes(bucket) ?? true) &&
-		(maxUsage === undefined
-			? isCurrentQuotaWindow(window, now)
-			: isOpenQuotaWindow(window, now)) &&
+		(hold.pooled
+			? isOpenQuotaWindow(window, now)
+			: isCurrentQuotaWindow(window, now)) &&
 		(window.status === "rejected" ||
-			(window.utilization !== null && window.utilization >= threshold))
+			(window.utilization !== null &&
+				window.utilization >=
+					Math.min(hold.caps, hold.dailyPace ?? Number.POSITIVE_INFINITY)))
 	);
+}
+
+/**
+ * When a blocking window lets its seat serve again: the day step that lifts
+ * its daily pace above its use when only that pace holds it, else its reset.
+ */
+function blockedUntil(
+	provider: Provider,
+	account: Account,
+	bucket: string,
+	window: QuotaWindow,
+	now: number,
+	ctx: SeatPolicyContext,
+	requester: SeatRequester,
+): number | null {
+	if (window.resetAt === null) return null;
+	const hold = windowHold(
+		provider,
+		account,
+		bucket,
+		window,
+		now,
+		ctx,
+		requester,
+	);
+	const used = window.utilization;
+	if (
+		hold.dailyPace === undefined ||
+		window.status === "rejected" ||
+		used === null ||
+		used >= hold.caps
+	)
+		return window.resetAt;
+	return dailyPaceLiftsAt(window.resetAt, used, now) ?? window.resetAt;
+}
+
+function enrolledEmail(
+	account: Account,
+	ctx: SeatPolicyContext,
+): string | undefined {
+	return ctx.dbOps
+		.getEnrollmentContact(account.id)
+		?.email?.trim()
+		.toLowerCase();
 }
 
 function capForAccountEmail(
@@ -122,11 +213,32 @@ function capForAccountEmail(
 	ctx: SeatPolicyContext,
 ): number | undefined {
 	if (Object.keys(capsByEmail).length === 0) return undefined;
-	const email = ctx.dbOps
-		.getEnrollmentContact(account.id)
-		?.email?.trim()
-		.toLowerCase();
+	const email = enrolledEmail(account, ctx);
 	return email ? capsByEmail[email] : undefined;
+}
+
+/** A daily-paced seat's ceiling on this weekly window; undefined on any other window or seat. */
+function dailyPaceOf(
+	provider: Provider,
+	account: Account,
+	bucket: string,
+	window: Pick<QuotaWindow, "resetAt">,
+	ctx: SeatPolicyContext,
+	now: number,
+): number | undefined {
+	const teamRouting = ctx.runtime.pool;
+	if (
+		teamRouting?.enabled !== true ||
+		teamRouting.dailyPacedEmails.length === 0 ||
+		window.resetAt === null ||
+		!provider.isWeeklyBucket(bucket) ||
+		!isAllowlisted(account, teamRouting)
+	)
+		return undefined;
+	const email = enrolledEmail(account, ctx);
+	return email && teamRouting.dailyPacedEmails.includes(email)
+		? dailyPaceCeiling(window.resetAt, now)
+		: undefined;
 }
 
 function pooledMaxUsage(
@@ -174,20 +286,83 @@ function pooledMaxUsage(
 	};
 }
 
+/** The registered devices an owner-only seat is reserved to; undefined for a shared seat. */
+function ownerDevicesOf(
+	account: Account,
+	ctx: SeatPolicyContext,
+): string[] | undefined {
+	const ownerDevices = ctx.runtime.pool?.ownerDevicesByEmail;
+	if (!ownerDevices || Object.keys(ownerDevices).length === 0) return undefined;
+	const email = enrolledEmail(account, ctx);
+	return email && Object.hasOwn(ownerDevices, email)
+		? ownerDevices[email]
+		: undefined;
+}
+
 /** An owner-only seat serves only the registered devices listed for its enrolled email. */
 export function servesCaller(
 	account: Account,
 	ctx: SeatPolicyContext,
 	callerId: string | undefined,
 ): boolean {
-	const ownerDevices = ctx.runtime.pool?.ownerDevicesByEmail;
-	if (!ownerDevices || Object.keys(ownerDevices).length === 0) return true;
-	const email = ctx.dbOps
-		.getEnrollmentContact(account.id)
-		?.email?.trim()
-		.toLowerCase();
-	if (!email || !Object.hasOwn(ownerDevices, email)) return true;
-	return callerId !== undefined && !!ownerDevices[email]?.includes(callerId);
+	const devices = ownerDevicesOf(account, ctx);
+	return (
+		devices === undefined ||
+		(callerId !== undefined && devices.includes(callerId))
+	);
+}
+
+/** An owner-only seat reserved to this registered device. */
+function ownsSeat(
+	account: Account,
+	ctx: SeatPolicyContext,
+	callerId: string | undefined,
+): boolean {
+	return (
+		callerId !== undefined &&
+		(ownerDevicesOf(account, ctx)?.includes(callerId) ?? false)
+	);
+}
+
+/**
+ * The caller whose own ceilings, `caller_weekly_max_usage` and night pacing,
+ * hold on this seat. They leave other people's seats to them, so none holds
+ * on a seat reserved to the caller.
+ */
+function ceilingCaller(
+	account: Account,
+	ctx: SeatPolicyContext,
+	callerId: string | undefined,
+): string | undefined {
+	return ownsSeat(account, ctx, callerId) ? undefined : callerId;
+}
+
+function seatNightBlock(
+	provider: Provider,
+	account: Account,
+	model: string | undefined,
+	ctx: SeatPolicyContext,
+	now: number,
+	callerId: string | undefined,
+): ProviderCapacityBlock | null {
+	return nightPacingBlock(
+		provider,
+		account,
+		model,
+		ctx.runtime.pool,
+		now,
+		ceilingCaller(account, ctx, callerId),
+	);
+}
+
+/** Whether a seat of this pool is reserved to the caller, so its night budget counts that seat. */
+function hasOwnSeat(pool: ProviderPoolSettings, callerId: string): boolean {
+	return (
+		pool.enabled &&
+		Object.values(pool.ownerDevicesByEmail).some((devices) =>
+			devices.includes(callerId),
+		)
+	);
 }
 
 function isQuotaEligible(
@@ -218,14 +393,8 @@ function isQuotaEligible(
 	}
 
 	return (
-		nightPacingBlock(
-			provider,
-			account,
-			model,
-			ctx.runtime.pool,
-			now,
-			requester.callerId,
-		) === null
+		seatNightBlock(provider, account, model, ctx, now, requester.callerId) ===
+		null
 	);
 }
 
@@ -321,11 +490,11 @@ function blockingResets(
 	now: number,
 	requester: SeatRequester,
 ): number[] {
-	const nightEnd = nightPacingBlock(
+	const nightEnd = seatNightBlock(
 		provider,
 		account,
 		model,
-		ctx.runtime.pool,
+		ctx,
 		now,
 		requester.callerId,
 	)?.retryAt;
@@ -345,7 +514,18 @@ function blockingResets(
 					requester,
 				),
 		)
-		.map(([, window]) => window.resetAt as number)
+		.flatMap(([bucket, window]) => {
+			const until = blockedUntil(
+				provider,
+				account,
+				bucket,
+				window,
+				now,
+				ctx,
+				requester,
+			);
+			return until === null ? [] : [until];
+		})
 		.concat(nightEnd === undefined ? [] : [nightEnd]);
 }
 
@@ -357,16 +537,16 @@ function quotaBlockForAccount(
 	now: number,
 	requester: SeatRequester,
 ): ProviderCapacityBlock | null {
-	const night = nightPacingBlock(
+	const night = seatNightBlock(
 		provider,
 		account,
 		model,
-		ctx.runtime.pool,
+		ctx,
 		now,
 		requester.callerId,
 	);
-	const blocking = Object.entries(account.quota_state?.windows ?? {}).filter(
-		([bucket, window]) =>
+	const blocking = Object.entries(account.quota_state?.windows ?? {})
+		.filter(([bucket, window]) =>
 			isQuotaBlocking(
 				provider,
 				account,
@@ -377,22 +557,28 @@ function quotaBlockForAccount(
 				ctx,
 				requester,
 			),
-	);
+		)
+		.map(
+			([bucket, window]) =>
+				[
+					bucket,
+					blockedUntil(provider, account, bucket, window, now, ctx, requester),
+				] as const,
+		);
 	if (blocking.length === 0) return night;
-	const [bucket, window] = [...blocking].sort(([, left], [, right]) => {
-		const leftReset = left.resetAt ?? Number.POSITIVE_INFINITY;
-		const rightReset = right.resetAt ?? Number.POSITIVE_INFINITY;
-		return rightReset - leftReset;
-	})[0] as [string, NonNullable<Account["quota_state"]>["windows"][string]];
+	const [bucket, until] = [...blocking].sort(
+		([, left], [, right]) =>
+			(right ?? Number.POSITIVE_INFINITY) - (left ?? Number.POSITIVE_INFINITY),
+	)[0] as (typeof blocking)[number];
 	const category = provider.isFiveHourBucket(bucket)
 		? "five-hour-limit"
 		: provider.isWeeklyBucket(bucket)
 			? "weekly-limit"
 			: "unknown";
-	if (window.resetAt === null) return { category };
-	return night?.retryAt !== undefined && night.retryAt > window.resetAt
+	if (until === null) return { category };
+	return night?.retryAt !== undefined && night.retryAt > until
 		? night
-		: { category, retryAt: window.resetAt };
+		: { category, retryAt: until };
 }
 
 /**
@@ -557,22 +743,31 @@ function callerNightBudget(
 	now: number,
 ): ProviderNightBudget | null {
 	const pacing = callerNightPacing(ctx.runtime.pool, callerId);
-	if (!pacing) return null;
+	if (!pacing && !hasOwnSeat(ctx.runtime.pool, callerId)) return null;
+	const seats = accounts.filter((account) => isFleetSeat(account, ctx));
+	const own = seats.filter((account) => ownsSeat(account, ctx, callerId));
 	return {
-		night: nightEndAt(pacing, now) !== null,
-		seatsCostEq: seatsNightCostEq(
+		night: pacing !== null && nightEndAt(pacing, now) !== null,
+		...callerSeatsCostEq(
 			provider,
-			accounts.filter((account) => isFleetSeat(account, ctx)),
+			{
+				shared: seats.filter((account) => !own.includes(account)),
+				own,
+			},
 			model,
 			pacing,
 			now,
 			(accountId, since) => ctx.dbOps.getAccountCostSince(accountId, since),
-			(account, bucket) =>
-				quotaCeiling(
-					account,
-					bucket,
-					ctx.runtime.quotaThreshold,
-					pooledMaxUsage(provider, account, bucket, ctx, now),
+			(account, window) =>
+				Math.min(
+					quotaCeiling(
+						account,
+						window.bucket,
+						ctx.runtime.quotaThreshold,
+						pooledMaxUsage(provider, account, window.bucket, ctx, now),
+					),
+					dailyPaceOf(provider, account, window.bucket, window, ctx, now) ??
+						Number.POSITIVE_INFINITY,
 				),
 		),
 	};
@@ -661,14 +856,8 @@ export function getSeatRefusal(
 	if (heldForCaller.length === 0) return { cause: "quota", at };
 	const night = heldForCaller.some(
 		(account) =>
-			nightPacingBlock(
-				ctx.provider,
-				account,
-				meta.model,
-				ctx.runtime.pool,
-				now,
-				callerId,
-			) !== null,
+			seatNightBlock(ctx.provider, account, meta.model, ctx, now, callerId) !==
+			null,
 	);
 	return { cause: night ? "night" : "caller-ceiling", at };
 }
@@ -774,15 +963,22 @@ export function getOrderedAccounts(
 				meta.model,
 				ctx.runtime.pool,
 				now,
-				callerId,
+				ceilingCaller(account, ctx, callerId),
 			),
 		]),
 	);
 	const useUpAt = (account: Account) =>
 		useUpResets.get(account.id) ?? Number.POSITIVE_INFINITY;
+	const ownSeatIds = new Set(
+		candidates
+			.filter((account) => ownsSeat(account, ctx, callerId))
+			.map((account) => account.id),
+	);
+	const isOwnSeat = (account: Account) => ownSeatIds.has(account.id);
 	const prioritized = [...candidates].sort(
 		(left, right) =>
 			useUpAt(left) - useUpAt(right) ||
+			Number(isOwnSeat(right)) - Number(isOwnSeat(left)) ||
 			(left.priority ?? 0) - (right.priority ?? 0) ||
 			soonestWeeklyReset(ctx.provider, left, now) -
 				soonestWeeklyReset(ctx.provider, right, now),
@@ -799,6 +995,7 @@ export function getOrderedAccounts(
 					ctx.dbOps,
 					now,
 					useUpAt,
+					isOwnSeat,
 				)) ?? ordered
 	);
 }

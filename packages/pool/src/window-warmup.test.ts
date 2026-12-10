@@ -31,6 +31,7 @@ const routing: ProviderPoolSettings = {
 	callerWeeklyMaxUsage: {},
 	callerNightPacing: {},
 	ownerDevicesByEmail: {},
+	dailyPacedEmails: [],
 	admissionCap: 1,
 	admissionQueueLimit: 1,
 	admissionWaitMs: 1,

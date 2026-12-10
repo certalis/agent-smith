@@ -49,7 +49,10 @@ export type Availability = {
 /** In recorded cost-equivalent USD. */
 export type ProviderNightBudget = {
 	night: boolean;
+	/** The shared seats' night headroom; seats reserved to the caller are left out. */
 	seatsCostEq: number;
+	/** The headroom of the seats reserved to the caller, under their own caps, at any hour. */
+	ownSeatsCostEq: number;
 };
 
 export type ProviderStatus = {
@@ -58,7 +61,7 @@ export type ProviderStatus = {
 	servableSeats: number;
 	retryAt: number | null;
 	admissionWaitMs: number;
-	/** Absent when the caller has no night policy on this provider. */
+	/** Absent when the caller has neither a night policy nor a seat of its own on this provider. */
 	nightBudget?: ProviderNightBudget;
 };
 

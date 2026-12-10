@@ -110,6 +110,14 @@ function soonestToUseUp(
 		: accounts.filter((account) => useUpResetAt(account) === soonest);
 }
 
+function ownSeatsIfAny(
+	accounts: Account[],
+	isOwnSeat: (account: Account) => boolean,
+): Account[] {
+	const own = accounts.filter(isOwnSeat);
+	return own.length > 0 ? own : accounts;
+}
+
 /**
  * Seat ordering and conversation pins for team routing. It intentionally knows nothing
  * about provider HTTP details or database SQL.
@@ -123,7 +131,11 @@ export class TeamRouter {
 	>();
 	private readonly cleanedLookups = new WeakSet<object>();
 
-	/** `useUpResetAt` gives the reset of quota the caller should use up first; pins still hold. */
+	/**
+	 * `useUpResetAt` gives the reset of quota the caller should use up first,
+	 * and `isOwnSeat` the seats reserved to the caller, which come next: their
+	 * allowance carries over while expiring quota is lost. Pins still hold.
+	 */
 	order(
 		accounts: Account[],
 		request: TeamRoutingRequest | undefined,
@@ -132,6 +144,7 @@ export class TeamRouter {
 		store?: ConversationPinStore,
 		now: number = Date.now(),
 		useUpResetAt: (account: Account) => number = () => Number.POSITIVE_INFINITY,
+		isOwnSeat: (account: Account) => boolean = () => false,
 	): Account[] {
 		if (!config.enabled || !request) return accounts;
 		this.removeExpiredPinsOnce(request, now, store);
@@ -161,7 +174,7 @@ export class TeamRouter {
 		if (!config.distributionEnabled || !key) return eligible;
 
 		const selected = this.leastUsedPriorityAccount(
-			soonestToUseUp(eligible, useUpResetAt),
+			ownSeatsIfAny(soonestToUseUp(eligible, useUpResetAt), isOwnSeat),
 			compareSeatUsage(
 				provider,
 				request.model,
