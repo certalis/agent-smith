@@ -400,9 +400,9 @@ Unknown or invalid fields in a management update are rejected.
 | `members` | `[]` | Exact OAuth seat UUIDs allowed in this provider’s pool. |
 | `distribution_enabled` | `true` | Disabling drains existing conversation pins and stops placing new ones. |
 | `prefer_expiring_quota` | `false` | Prefer fresh quota close to reset for new pins; hard caps and existing pins remain. |
-| `max_usage` | `0.9` | Non-weekly hard utilization ceiling, greater than zero and at most `0.9`. |
-| `max_usage_by_email` | `{}` | Private per-enrolled-email non-weekly ceilings, greater than zero and at most `0.9`; the lower of this and `max_usage` applies. |
-| `weekly_max_usage` | `0.95` | Weekly hard ceiling, greater than zero and at most `0.95`. |
+| `max_usage` | `0.9` | Non-weekly hard utilization ceiling, greater than zero and at most `1`. |
+| `max_usage_by_email` | `{}` | Private per-enrolled-email non-weekly ceilings, greater than zero and at most `1`; the lower of this and `max_usage` applies. |
+| `weekly_max_usage` | `0.95` | Weekly hard ceiling, greater than zero and at most `1`. |
 | `weekly_max_usage_by_email` | `{}` | Private per-enrolled-email weekly ceilings, up to `1`. |
 | `caller_weekly_max_usage` | `{}` | Private registered-device weekly ceilings; an eligibility rule, not a usage meter. A value may name another device in the map that holds a number, to share its ceiling. |
 | `caller_night_pacing` | `{}` | Private registered-device night policies that replace the device's weekly ceiling at night ([Night pacing](#night-pacing)). |

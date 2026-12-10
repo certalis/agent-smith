@@ -76,12 +76,16 @@ move. Accounts paused, excluded or at any applicable cap stay ineligible.
 Without a conversation key, or with distribution disabled, this option has no
 effect. The same rule applies to Claude Code and Codex pinned conversations.
 
-Pooled seats keep their `max_usage` ceiling (never above `0.9`) for 5-hour and
-other non-weekly windows. `max_usage_by_email` lowers it for one enrolled
+Pooled seats keep their `max_usage` ceiling (default `0.9`, at most `1`) for
+5-hour and other non-weekly windows. `max_usage_by_email` lowers it for one enrolled
 account and every caller: `{"dev@example.test": 0.5}` stops routing to that
 seat once its 5-hour window reaches 50%. A value above `max_usage` changes
-nothing. Weekly windows use `weekly_max_usage` (default `0.95`)
+nothing. Weekly windows use `weekly_max_usage` (default `0.95`, at most `1`)
 unless `weekly_max_usage_by_email` sets an explicit ceiling for one account.
+Both pool-wide ceilings stay under the fleet `quota_threshold` (default `0.98`)
+and an account's `switch_threshold`, so `1` reaches the whole window only with
+`quota_threshold: 1`; a `weekly_max_usage_by_email` entry replaces the fleet
+threshold for its account.
 `caller_weekly_max_usage` remains an additional, lower ceiling for one named
 authenticated device. A device's entry may name another device instead of a
 number, `{"box": 0.7, "box-floor": "box"}`, to share that device's ceiling as
