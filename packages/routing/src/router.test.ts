@@ -3,6 +3,7 @@ import type {
 	ProviderStatus,
 	RoutedProvider,
 	RouteRequest,
+	SeatRefusal,
 } from "@agent-smith/capacity";
 import {
 	type ConversationProviderRoutingStore,
@@ -461,7 +462,7 @@ test("reports a full route and returns the soonest reset", async () => {
 
 function refusalWhenNoSeatServes(
 	scope: RouteRequest["scope"],
-	facts: { retryAt: number | null; coolingUntil: number | null },
+	facts: { retryAt: number | null; refusal: SeatRefusal | null },
 ) {
 	const provider = fakeProvider("first", [
 		{ kind: "exhausted", reason: "no-eligible-account", ...facts },
@@ -479,13 +480,13 @@ function refusalWhenNoSeatServes(
 test.each([
 	{ kind: "pool-route", wire: "anthropic-messages" },
 	{ kind: "direct", provider: "first" },
-] as const)("only a refusal a seat's cooldown clears is marked for the client to resend (%o)", async (scope) => {
+] as const)("only a refusal a wait clears is marked for the client to resend (%o)", async (scope) => {
 	const now = 1_700_000_000_000;
 	setSystemTime(new Date(now));
 	try {
 		const cooling = await refusalWhenNoSeatServes(scope, {
 			retryAt: now + 31_000,
-			coolingUntil: now + 31_000,
+			refusal: { cause: "cooling", at: now + 31_000 },
 		});
 		expect(cooling.status).toBe(429);
 		expect(cooling.headers.get("retry-after")).toBe("31");
@@ -496,23 +497,49 @@ test.each([
 
 		const onlyCooling = await refusalWhenNoSeatServes(scope, {
 			retryAt: null,
-			coolingUntil: now + 5_000,
+			refusal: { cause: "cooling", at: now + 5_000 },
 		});
 		expect(onlyCooling.status).toBe(429);
 		expect(onlyCooling.headers.get("x-agent-smith-retry-after")).toBe("5");
 
-		const blocked = await refusalWhenNoSeatServes(scope, {
-			retryAt: now + 3_600_000,
-			coolingUntil: null,
+		const heldThread = await refusalWhenNoSeatServes(scope, {
+			retryAt: now + 600_000,
+			refusal: { cause: "thread", at: now + 600_000 },
 		});
-		expect(blocked.status).toBe(429);
-		expect(blocked.headers.get("retry-after")).toBe("3600");
-		expect(blocked.headers.get("x-agent-smith-retry-after")).toBeNull();
-		expect(await blocked.text()).toBe("All pooled accounts are out of quota");
+		expect(heldThread.status).toBe(429);
+		expect(heldThread.headers.get("x-agent-smith-retry-after")).toBe("600");
+		expect(await heldThread.text()).toBe(
+			"This conversation's thread continues only on its own pooled account, which serves again in 600s",
+		);
+
+		const finalAnswers = [
+			{
+				cause: "quota",
+				text: "Every pooled account this request can use is out of quota; one serves again in 3600s",
+			},
+			{
+				cause: "caller-ceiling",
+				text: "Every pooled account this request can use is at this device's weekly ceiling; one serves again in 3600s",
+			},
+			{
+				cause: "night",
+				text: "Night pacing holds every pooled account this device can use; one serves again in 3600s",
+			},
+		] as const;
+		for (const { cause, text } of finalAnswers) {
+			const blocked = await refusalWhenNoSeatServes(scope, {
+				retryAt: now + 3_600_000,
+				refusal: { cause, at: now + 3_600_000 },
+			});
+			expect(blocked.status).toBe(429);
+			expect(blocked.headers.get("retry-after")).toBe("3600");
+			expect(blocked.headers.get("x-agent-smith-retry-after")).toBeNull();
+			expect(await blocked.text()).toBe(text);
+		}
 
 		const unknown = await refusalWhenNoSeatServes(scope, {
 			retryAt: null,
-			coolingUntil: null,
+			refusal: null,
 		});
 		expect(unknown.status).toBe(503);
 		expect(unknown.headers.get("x-agent-smith-retry-after")).toBeNull();

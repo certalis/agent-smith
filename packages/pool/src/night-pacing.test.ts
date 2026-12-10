@@ -9,6 +9,7 @@ import type { Provider } from "@agent-smith/providers";
 import type { Account } from "@agent-smith/types";
 import {
 	getProviderCallerStatus,
+	getSeatRefusal,
 	selectAccountsForRequest,
 } from "./handlers/account-selector";
 import { nightPacingBlock, seatsNightCostEq } from "./night-pacing";
@@ -515,5 +516,38 @@ describe("selectAccountsForRequest for a paced caller", () => {
 		expect(
 			pick(wednesdayNight, [steady, expiring(0.45)], "run", router),
 		).toEqual(["steady", "expiring"]);
+	});
+});
+
+describe("getSeatRefusal for a caller's own policy", () => {
+	function refusal(now: number, accounts: Account[]) {
+		setSystemTime(new Date(now));
+		return getSeatRefusal(
+			{ id: "refused", method: "POST", path: "/v1/messages", timestamp: now },
+			{
+				providerName: "claude-code",
+				provider,
+				runtime: { quotaThreshold: 0.98, pool },
+				dbOps: { getAccountsByProvider: () => accounts },
+			} as unknown as ResolvedPoolContext,
+			(fleet) => fleet,
+			null,
+			"box",
+		);
+	}
+
+	it("names the caller's weekly ceiling by day and its night pacing by night", () => {
+		expect(refusal(wednesdayNoon, [seat("a", 0.6)])).toEqual({
+			cause: "caller-ceiling",
+			at: mondayReset,
+		});
+		expect(refusal(wednesdayNight, [seat("a", 0.4)])).toEqual({
+			cause: "night",
+			at: thursdayMorning,
+		});
+		expect(refusal(wednesdayNoon, [seat("a", 0.99)])).toEqual({
+			cause: "quota",
+			at: mondayReset,
+		});
 	});
 });

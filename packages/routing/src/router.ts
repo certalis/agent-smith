@@ -3,6 +3,8 @@ import type {
 	ProviderStatus,
 	RoutedProvider,
 	RouteRequest,
+	SeatRefusal,
+	SeatRefusalCause,
 	ServeOutcome,
 } from "@agent-smith/capacity";
 import { transientRefusalHeaders } from "@agent-smith/http";
@@ -56,7 +58,7 @@ type PoolRoute = {
 type ExhaustedFacts = {
 	firstBlock: ProviderCapacityBlock | undefined;
 	soonestRetry: number | null;
-	soonestCooling: number | null;
+	refusal: SeatRefusal | null;
 	soonestFleetReset: number | null;
 	everyFull: boolean;
 };
@@ -253,16 +255,11 @@ export class Router {
 	): Promise<ExhaustedFacts> {
 		let firstBlock: ProviderCapacityBlock | undefined;
 		let soonestRetry: number | null = null;
-		let soonestCooling: number | null = null;
+		let refusal: SeatRefusal | null = null;
 		let soonestFleetReset: number | null = null;
 		let everyFull = true;
 		for (const { provider, result } of unserved) {
-			const cooling = result.coolingUntil ?? null;
-			if (
-				cooling !== null &&
-				(soonestCooling === null || cooling < soonestCooling)
-			)
-				soonestCooling = cooling;
+			refusal = firstRefusal(refusal, result.refusal ?? null);
 			const needsCapacity =
 				result.retryAt === undefined ||
 				result.fleetFull === undefined ||
@@ -292,7 +289,7 @@ export class Router {
 		return {
 			firstBlock,
 			soonestRetry,
-			soonestCooling,
+			refusal,
 			soonestFleetReset,
 			everyFull,
 		};
@@ -340,13 +337,8 @@ export class Router {
 		facts: ExhaustedFacts,
 	): Promise<Response> {
 		const { input, interactive, candidates } = state;
-		const {
-			firstBlock,
-			soonestRetry,
-			soonestCooling,
-			soonestFleetReset,
-			everyFull,
-		} = facts;
+		const { firstBlock, soonestRetry, refusal, soonestFleetReset, everyFull } =
+			facts;
 		if (everyFull && soonestFleetReset !== null)
 			input.onRouteFull?.(soonestFleetReset);
 		const first = candidates[0];
@@ -359,7 +351,7 @@ export class Router {
 					retryAt: firstBlock?.retryAt ?? soonestRetry ?? undefined,
 				}),
 			});
-		return seatRefusal(soonestRetry, soonestCooling) ?? input.noEligible();
+		return seatRefusal(refusal, soonestRetry) ?? input.noEligible();
 	}
 
 	private async direct(input: Input): Promise<Response> {
@@ -372,10 +364,7 @@ export class Router {
 			result.reason === "no-eligible-account"
 		) {
 			input.onDirectFull?.();
-			const retryAt =
-				(result.retryAt !== undefined
-					? result.retryAt
-					: result.block?.retryAt) ?? null;
+			const retryAt = directRetryAt(result);
 			if (retryAt !== null && (await waitWithin(input, retryAt)))
 				result = await provider.serve(input.route);
 			if (
@@ -383,7 +372,7 @@ export class Router {
 				result.reason === "no-eligible-account"
 			)
 				return (
-					seatRefusal(retryAt, result.coolingUntil ?? null) ??
+					seatRefusal(result.refusal ?? null, directRetryAt(result)) ??
 					input.noEligible()
 				);
 		}
@@ -413,29 +402,66 @@ function secondsUntil(at: number): number {
 	return Math.max(1, Math.ceil((at - Date.now()) / 1000));
 }
 
+function directRetryAt(
+	result: Extract<ServeOutcome, { kind: "exhausted" }>,
+): number | null {
+	return (
+		(result.retryAt !== undefined ? result.retryAt : result.block?.retryAt) ??
+		null
+	);
+}
+
+const REFUSAL_TEXT: Record<SeatRefusalCause, (seconds: number) => string> = {
+	cooling: (seconds) =>
+		`Every pooled account this request can use is cooling down with quota left; one serves again in ${seconds}s`,
+	thread: (seconds) =>
+		`This conversation's thread continues only on its own pooled account, which serves again in ${seconds}s`,
+	quota: (seconds) =>
+		`Every pooled account this request can use is out of quota; one serves again in ${seconds}s`,
+	"caller-ceiling": (seconds) =>
+		`Every pooled account this request can use is at this device's weekly ceiling; one serves again in ${seconds}s`,
+	night: (seconds) =>
+		`Night pacing holds every pooled account this device can use; one serves again in ${seconds}s`,
+};
+
+function clearsByItself(refusal: SeatRefusal): boolean {
+	return refusal.cause === "cooling" || refusal.cause === "thread";
+}
+
+/** Across providers, a refusal a wait clears wins, then the sooner one. */
+function firstRefusal(
+	current: SeatRefusal | null,
+	next: SeatRefusal | null,
+): SeatRefusal | null {
+	if (!current || !next) return current ?? next;
+	if (clearsByItself(current) !== clearsByItself(next))
+		return clearsByItself(next) ? next : current;
+	return next.at < current.at ? next : current;
+}
+
 /**
- * The refusal for a request no seat serves now. A seat with quota left that is
- * only cooling serves after a wait, so that refusal is marked for the client
- * relay to resend; a quota or night block is a final answer. Null when no seat
- * serves again at a known time.
+ * The refusal for a request no seat serves now. One that clears by itself is
+ * marked for the client relay to resend; one where every seat the caller may
+ * use is quota- or night-blocked is a final answer that names its cause. Null
+ * when no seat serves again at a known time.
  */
 function seatRefusal(
+	refusal: SeatRefusal | null,
 	retryAt: number | null,
-	coolingUntil: number | null,
 ): Response | null {
-	if (coolingUntil !== null) {
-		const seconds = secondsUntil(
-			Math.min(retryAt ?? coolingUntil, coolingUntil),
-		);
-		return new Response(
-			`Every pooled account this request can use is cooling down with quota left; one serves again in ${seconds}s`,
-			{ status: 429, headers: transientRefusalHeaders(seconds) },
-		);
+	if (refusal && clearsByItself(refusal)) {
+		const seconds = secondsUntil(Math.min(retryAt ?? refusal.at, refusal.at));
+		return new Response(REFUSAL_TEXT[refusal.cause](seconds), {
+			status: 429,
+			headers: transientRefusalHeaders(seconds),
+		});
 	}
-	if (retryAt === null) return null;
-	return new Response("All pooled accounts are out of quota", {
+	const at = retryAt ?? refusal?.at ?? null;
+	if (at === null) return null;
+	const seconds = secondsUntil(at);
+	return new Response(REFUSAL_TEXT[refusal?.cause ?? "quota"](seconds), {
 		status: 429,
-		headers: { "retry-after": String(secondsUntil(retryAt)) },
+		headers: { "retry-after": String(seconds) },
 	});
 }
 

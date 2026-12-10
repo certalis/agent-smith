@@ -22,6 +22,12 @@ export default defineScenario({
 					status: 503,
 				},
 				{
+					id: "a-full-edge-asks-the-client-to-wait",
+					type: "client",
+					request: "blocked",
+					header: { name: "x-agent-smith-retry-after", value: "1" },
+				},
+				{
 					id: "rejection-opens-no-provider-connection",
 					type: "upstream",
 					count: 1,

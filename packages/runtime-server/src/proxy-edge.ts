@@ -6,6 +6,10 @@ import {
 } from "node:http";
 import { isAbsolute } from "node:path";
 import { createGunzip } from "node:zlib";
+import {
+	escalatingRetrySeconds,
+	transientRefusalHeaders,
+} from "@agent-smith/http";
 import { isInferenceRoute } from "./inference-routes";
 
 export type ProxyEdgeOptions = {
@@ -156,13 +160,14 @@ export function createProxyEdgeHandler({
 	}
 	let activeRequests = 0;
 	return (req: IncomingMessage, res: ServerResponse) => {
-		const finish = (status: number) => {
+		const finish = (status: number, headers: Record<string, string> = {}) => {
 			if (res.writableEnded || res.destroyed) return;
 			if (res.headersSent) {
 				res.destroy();
 				return;
 			}
 			res.writeHead(status, {
+				...headers,
 				"cache-control": "no-store",
 				connection: "close",
 			});
@@ -174,7 +179,17 @@ export function createProxyEdgeHandler({
 		const bodyLimit = enrollment ? Math.min(maxBodyBytes, 8192) : maxBodyBytes;
 		const rejected = requestFailure(req, origin, bodyLimit, enrollment);
 		if (rejected) return finish(rejected);
-		if (activeRequests >= maxConcurrentRequests) return finish(503);
+		if (activeRequests >= maxConcurrentRequests) {
+			const retryCount = req.headers["x-stainless-retry-count"];
+			return finish(
+				503,
+				transientRefusalHeaders(
+					escalatingRetrySeconds(
+						typeof retryCount === "string" ? retryCount : null,
+					),
+				),
+			);
+		}
 		activeRequests++;
 		const path =
 			req.method === "GET" && req.url === "/pool-health"

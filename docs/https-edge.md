@@ -188,8 +188,12 @@ headers, requires authentication, caps request bytes, preserves body bytes and
 streams responses with backpressure. Headers reach the private pool before
 upload data, so unknown device keys can be rejected without waiting for a body.
 The handler allows at most 128 active private requests; further requests receive
-503 without opening a private connection. Set `maxConcurrentRequests` to change
-this per-handler bound; it is not a per-device quota.
+503 without opening a private connection, marked with
+`x-agent-smith-retry-after` so the client relay waits 1, then 10, then
+30 seconds by `x-stainless-retry-count` before it resends
+([waiting out a busy pool](#waiting-out-a-busy-pool)). Set
+`maxConcurrentRequests` to change this per-handler bound; it is not a
+per-device quota.
 Client disconnection or the edge deadline cancels the provider fetch, including
 background response consumption. Requests end after five minutes by default;
 set `timeoutMs` or `maxBodyBytes` explicitly if the deployment needs different
@@ -227,10 +231,13 @@ releasing clients that compress.
 ### Waiting out a busy pool
 
 The pool marks a refusal that a wait clears (seats cooling after a rate limit,
-a full admission queue, a deploy drain) with `x-agent-smith-retry-after:
-<seconds>` beside the standard `Retry-After`; the
-[list](load-balancing.md#refusals-a-wait-clears) says which refusals carry it.
-The edge forwards that header. Every client relay reads it: the per-session
+a message thread waiting for its own seat, a full admission queue, a deploy
+drain) with `x-agent-smith-retry-after: <seconds>` beside the standard
+`Retry-After`; the [list](load-balancing.md#refusals-a-wait-clears) says which
+refusals carry it. The edge forwards that header, and marks its own 503 when it
+already carries `maxConcurrentRequests` requests. Only a refusal where every
+seat the caller may use is quota- or night-blocked stays unmarked, and its body
+says which: the pool's quota, the device's weekly ceiling or its night pacing. Every client relay reads it: the per-session
 relay, the [Remote Control](#remote-control-mode) proxy and the headless relay
 below. A marked refusal always arrives before any answer byte, so the relay
 drops it, waits the marked seconds plus up to 10% jitter, and resends the same

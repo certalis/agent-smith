@@ -38,6 +38,8 @@ export type {
 	RoutedProvider,
 	RouteRequest,
 	RouteScope,
+	SeatRefusal,
+	SeatRefusalCause,
 	ServeOutcome,
 	SessionOutcome,
 } from "./routed-provider";

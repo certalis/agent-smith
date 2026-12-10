@@ -112,7 +112,7 @@ export default defineScenario({
 			type: "client",
 			request: "other",
 			status: 429,
-			body: "All pooled accounts are out of quota",
+			body: "Every pooled account this request can use is out of quota; one serves again in 3600s",
 			header: { name: "retry-after", value: "3600" },
 		},
 		{

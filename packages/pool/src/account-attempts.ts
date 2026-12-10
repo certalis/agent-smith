@@ -1,4 +1,5 @@
 import { ServiceUnavailableError } from "@agent-smith/core";
+import { escalatingRetrySeconds } from "@agent-smith/http";
 import { Logger } from "@agent-smith/logger";
 import type { Account } from "@agent-smith/types";
 import { applyAccountFact } from "./account-facts";
@@ -13,11 +14,7 @@ const log = new Logger("Proxy");
 
 function admissionRetrySeconds(req: Request): number | undefined {
 	if (req.signal.aborted) return undefined;
-	const count = req.headers.get("x-stainless-retry-count") ?? "0";
-	// Untrusted client metadata can only select a bounded delay, never capacity.
-	if (!/^\d+$/.test(count)) return 1;
-	const ordinal = Number(count);
-	return ordinal === 0 ? 1 : ordinal === 1 ? 10 : 30;
+	return escalatingRetrySeconds(req.headers.get("x-stainless-retry-count"));
 }
 
 function releaseAfterResponse(

@@ -2,6 +2,7 @@ import type {
 	ProviderCapacityBlock,
 	ProviderNightBudget,
 	ProviderStatus,
+	SeatRefusal,
 } from "@agent-smith/capacity";
 import { callerWeeklyCap, nightEndAt } from "@agent-smith/config";
 import type { Provider } from "@agent-smith/providers";
@@ -593,35 +594,80 @@ export function getSoonestQuotaReset(
 }
 
 /**
- * When the first of `seats` with quota left ends its cooldown (a per-minute
- * 429 or a token-refresh backoff). Null when none is cooling: what remains is
- * a quota or night block, which a short wait does not clear.
+ * Why no seat a request may use serves it now. `callerSeatsFor` narrows the
+ * fleet to the seats the caller may use; a thread binding narrows those to its
+ * own seat. While a seat the caller may use has quota left, a wait clears the
+ * refusal: a seat ends its cooldown, or the thread's seat serves again. Once
+ * none has, the refusal names what holds them: the caller's own weekly ceiling
+ * or night pacing when a seat would serve another caller, else quota. Null
+ * when no seat the request may use serves again at a known time.
  */
-export function getSoonestCooldownEnd(
+export function getSeatRefusal(
 	meta: RequestMeta,
 	ctx: ResolvedPoolContext,
-	seatsFor: (fleet: Account[]) => Account[] = (fleet) => fleet,
+	callerSeatsFor: (fleet: Account[]) => Account[],
+	threadAccountId: string | null,
 	callerId?: string,
-): number | null {
+): SeatRefusal | null {
 	const now = Date.now();
-	const ends = seatsFor(fleetAccounts(ctx.providerName, ctx)).flatMap(
-		(account) => {
-			const end = cooldownEnd(account, now);
-			return end !== null &&
-				isQuotaEligible(
-					ctx.provider,
-					account,
-					ctx.runtime.quotaThreshold,
-					now,
-					meta.model,
-					ctx,
-					callerId,
-				)
-				? [end]
-				: [];
-		},
+	const fleet = fleetAccounts(ctx.providerName, ctx);
+	const callerSeats = callerSeatsFor(fleet);
+	const seats = threadAccountId
+		? callerSeats.filter((account) => account.id === threadAccountId)
+		: callerSeats;
+	const hasQuotaFor = (caller: string | undefined) => (account: Account) =>
+		isQuotaEligible(
+			ctx.provider,
+			account,
+			ctx.runtime.quotaThreshold,
+			now,
+			meta.model,
+			ctx,
+			caller,
+		);
+	const hasQuotaForCaller = hasQuotaFor(callerId);
+	if (callerSeats.some(hasQuotaForCaller)) {
+		const times = seats.flatMap((account) => {
+			const at =
+				servableAt(ctx.provider, account, meta.model, ctx, now, callerId) ??
+				(hasQuotaForCaller(account) ? now : null);
+			return at === null ? [] : [at];
+		});
+		if (times.length === 0) return null;
+		return {
+			cause:
+				threadAccountId && !seats.some(hasQuotaForCaller)
+					? "thread"
+					: "cooling",
+			at: Math.min(...times),
+		};
+	}
+	const at = soonestServableAt(
+		ctx.provider,
+		fleet,
+		seats,
+		meta.model,
+		ctx,
+		now,
+		callerId,
 	);
-	return ends.length > 0 ? Math.min(...ends) : null;
+	if (at === null) return null;
+	const heldForCaller = callerId
+		? callerSeats.filter(hasQuotaFor(undefined))
+		: [];
+	if (heldForCaller.length === 0) return { cause: "quota", at };
+	const night = heldForCaller.some(
+		(account) =>
+			nightPacingBlock(
+				ctx.provider,
+				account,
+				meta.model,
+				ctx.runtime.pool,
+				now,
+				callerId,
+			) !== null,
+	);
+	return { cause: night ? "night" : "caller-ceiling", at };
 }
 
 /**

@@ -30,7 +30,7 @@ import {
 	getPoolStatus,
 	getProviderCallerStatus,
 	getQuotaCapacityBlock,
-	getSoonestCooldownEnd,
+	getSeatRefusal,
 	getSoonestQuotaReset,
 	isEveryAccountQuotaBlocked,
 	isServableNow,
@@ -314,18 +314,27 @@ export class ProviderSupply implements RoutedProvider {
 			}
 			return threadAccount;
 		};
-		const seatsFor = (fleet: Account[]) => {
-			const eligible = (
+		const callerSeatsFor = (fleet: Account[]) =>
+			(
 				ctx.teamRouter?.eligibleAccounts(
 					fleet,
 					teamRequest,
 					ctx.runtime.pool,
 				) ?? fleet
 			).filter((account) => servesCaller(account, ctx, route.callerId));
+		const seatsFor = (fleet: Account[]) => {
+			const eligible = callerSeatsFor(fleet);
 			const id = getThreadAccount();
 			return id ? eligible.filter((account) => account.id === id) : eligible;
 		};
-		return { ctx, teamRequest, getThread, getThreadAccount, seatsFor };
+		return {
+			ctx,
+			teamRequest,
+			getThread,
+			getThreadAccount,
+			callerSeatsFor,
+			seatsFor,
+		};
 	}
 
 	private prepare(route: RouteRequest): {
@@ -592,7 +601,7 @@ export class ProviderSupply implements RoutedProvider {
 		);
 		if (outcome.kind !== "exhausted") return outcome;
 		const view = this.requestView(route, request);
-		view.getThreadAccount();
+		const threadAccount = view.getThreadAccount();
 		const block = getQuotaCapacityBlock(
 			request.meta,
 			request.ctx,
@@ -608,10 +617,11 @@ export class ProviderSupply implements RoutedProvider {
 				view.seatsFor,
 				route.callerId,
 			),
-			coolingUntil: getSoonestCooldownEnd(
+			refusal: getSeatRefusal(
 				request.meta,
 				request.ctx,
-				view.seatsFor,
+				view.callerSeatsFor,
+				threadAccount,
 				route.callerId,
 			),
 			fleetFull: isEveryAccountQuotaBlocked(request.meta, request.ctx),
